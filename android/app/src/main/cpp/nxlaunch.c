@@ -352,7 +352,7 @@ static int g_win_ready;
 // PEANUTS begin: a start line into the run log with every device address as <lan> (a Peanuts Local join starts with DM_COOP=join:<address>:<port>; run logs
 // are what players attach to issues). The same rule as the host's own log lines (pn_local_ipv4_at)
 static void log_env(const char *k, const char *v) {
-    if (!strncmp(k, "PN_NEXTENDO_", 12)) v = "(hidden)";   // nothing of the Nextendo account reaches a run log: its ID, game token and country (dm/peanuts/net)
+    if (!strncmp(k, "PN_NEXTENDO_", 12) || !strcmp(k, "DM_EDEN_PASS")) v = "(hidden)";   // nothing of Nextendo's account or the Eden room password reaches a run log
     flockfile(stderr);
     fprintf(stderr, "[nxlaunch] env %s=", k);
     for (const char *p = v; *p;) {

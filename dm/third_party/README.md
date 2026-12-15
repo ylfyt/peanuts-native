@@ -4,6 +4,7 @@ This is code written by others, shipped with the repository so there is nothing 
 
 | Directory | What it is | Version and changes | Where it is used | License file |
 |---|---|---|---|---|
+| `enet/` | ENet: reliable UDP networking library | v1.3.18 (tag `v1.3.18`, commit `2662c0de09`), unmodified (Windows files omitted) | Android: transport for side-by-side Eden Room multiplayer (`dm/peanuts/coop_eden`, `android/host/CMakeLists.txt`) | `enet/LICENSE` (MIT) |
 | `fidelityfx-fsr1/` | AMD FidelityFX Super Resolution 1: the GPU headers `ffx_a.h` and `ffx_fsr1.h` (EASU upscaling and RCAS sharpening) | v1.0.2 (upstream commit `a21ffb8f6c`), unmodified | Android: the present's FSR 1 upscale, `DM_VK_FSR=1` (`dm/gfx/vk_android/vka_present.c`, shaders in `dm/gfx/vk_android/fsr/`) | `fidelityfx-fsr1/LICENSE.txt` (MIT) |
 | `fidelityfx-fsr3/` | AMD FidelityFX Super Resolution 3.1: the upscaler's compute passes as SPIR-V (`dm/gfx/vk_android/fsr3/*.h`) | FidelityFX SDK 1.1.4 (FSR 3.1.4), compiled; license only here | Android: the DLSS stand-in's FSR 3.1 mode (`dm/gfx/vk_android/vka_fsr3.c`, `DM_VK_DLSS=4`) |
 | `flip/` | NVIDIA FLIP, an image difference metric that models human viewing. `FLIP.h` plus the source of the command-line tool in `tool/` | Not recorded in the directory | Verification: the image quality measurements in `dm/verify/gfxq/`; build `flip` first with `make -C dm/third_party/flip` | `flip/LICENSE` (BSD 3-Clause) |

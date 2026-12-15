@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.widget.TextView;
 
@@ -63,6 +64,7 @@ public final class PlayMode {
 
     private static Activity held;                    // the game screen whose start this is
     private static String title, uid;                // its title ID, and the user it starts as (WhoPlaysActivity.startUser, as GameActivity's DM_USER)
+    private static boolean edenMode;                 // side-by-side Eden Room mode for this start (off unless Eden Room is set and Peanuts Local was not armed)
     private static OnlineRun online = OnlineRun.NONE;
     private static List<String> modLines;            // its mods' lines, read here for the online check when no Local start reads them; null: none or unreadable
     private static boolean modsRead;                 // modLines was read (a failed read leaves it null: refused, as Local refuses an unreadable value)
@@ -73,6 +75,21 @@ public final class PlayMode {
      * start() waits and again runs it once more on the UI thread
      */
     public static boolean hold(Activity a, String titleId, TextView note, Runnable again) {
+        if (held != a) {
+            edenMode = !dev.peanuts.build.ShaderCapture.active(a)
+                    && dev.peanuts.eden.EdenRoom.isActiveForStart(a, titleId, SystemClock.elapsedRealtime());
+        }
+        if (edenMode) {
+            if (held == a) return false;
+            held = a;
+            title = titleId;
+            uid = WhoPlaysActivity.startUser(a, a.getIntent(), UsersPort.defaultUid(a));
+            modLines = null;
+            modsRead = false;
+            online = OnlineRun.NONE;
+            Log.i(TAG, "eden room active for this start (skipping Peanuts Local)");
+            return false;
+        }
         if (LocalStart.hold(a, titleId, note, again)) return true;   // Local reads its mods first; start() comes back here
         if (held == a || dev.peanuts.build.ShaderCapture.active(a)) return false;
         held = a;
@@ -118,8 +135,9 @@ public final class PlayMode {
         return true;
     }
 
-    /** At the Link Play line: a Local start's lines in place of Link Play's (LocalStart.lines); for any other start Link Play's own */
+    /** At the Link Play line: Eden Room lines when active, else a Local start's lines in place of Link Play's (LocalStart.lines); for any other start Link Play's own */
     public static List<String> lines(Activity a, String titleId, List<String> linkPlay) {
+        if (edenMode && held == a) return dev.peanuts.eden.EdenRoom.env(a, uid);
         return LocalStart.lines(a, titleId, linkPlay);
     }
 
@@ -128,6 +146,7 @@ public final class PlayMode {
      * online. env is the launcher's list (no guard): the online keys come from here alone
      */
     public static void complete(Activity a, List<String> env, List<String> user) {
+        if (edenMode && held == a) return;
         LocalStart.complete(a, env, user);
         if (held != a || !online.on()) return;
         String mods = LocalStart.mods();

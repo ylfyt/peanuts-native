@@ -84,6 +84,9 @@ DM_DIRTY_FAULT_RUN_KB	developer	Game			text			both
 DM_DRS	developer	Graphics			text			both						
 DM_DRS_FLOOR_ROWS	developer	Graphics			text			both						
 DM_DYNAMIC_RESOLUTION	developer	Game			text			both						
+DM_EDEN_NICK	internal	Game			text			both						set by Eden Room
+DM_EDEN_PASS	internal	Game			text			both						set by Eden Room
+DM_EDEN_ROOM	internal	Game			text			both						set by Eden Room
 DM_EOS_STANDIN	developer	Game			text			both						
 DM_FASTBOOT	developer	Game			text			both						
 DM_FD_LOG	developer	Diagnostics			text			both						
