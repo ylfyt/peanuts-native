@@ -12,6 +12,17 @@ get_filename_component(NX_REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../../../.. A
 add_compile_options(-ffile-prefix-map=${NX_REPO_ROOT}/=)   # PEANUTS: see above
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../host ${CMAKE_CURRENT_BINARY_DIR}/host)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../../dm/peanuts/import ${CMAKE_CURRENT_BINARY_DIR}/nximport)   # PEANUTS: the importer (libnximport.so, dev.peanuts.importer.Native)
+if(EXISTS "${NX_REPO_ROOT}/dm/peanuts/coop_eden/eden_lobby.h" AND TARGET enet)
+  add_library(nxeden SHARED
+    ${NX_REPO_ROOT}/dm/peanuts/coop_eden/eden_lobby.c
+    ${NX_REPO_ROOT}/dm/peanuts/coop_eden/eden_lobby_jni.c
+    ${NX_REPO_ROOT}/dm/peanuts/coop_eden/eden_wire.c)
+  target_include_directories(nxeden PRIVATE ${NX_REPO_ROOT}/dm/peanuts/coop_eden ${NX_REPO_ROOT}/dm/third_party/enet/include)
+  target_compile_definitions(nxeden PRIVATE CE_NO_ZSTD=1)
+  target_compile_options(nxeden PRIVATE -O2 -g -Wall -Wextra -Wno-unused-parameter)
+  target_link_options(nxeden PRIVATE -Wl,--no-undefined)
+  target_link_libraries(nxeden PRIVATE enet log)
+endif()
 # PEANUTS: -PnxGenericHost=true links one libnxlaunch.so against the one libnxhost.so instead of a pair per title
 if(NX_GENERIC_HOST)
   add_library(nxlaunch SHARED nxlaunch.c ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../dm/peanuts/peanuts_jni.c)

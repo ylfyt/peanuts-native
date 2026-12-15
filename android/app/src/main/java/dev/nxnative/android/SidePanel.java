@@ -152,7 +152,15 @@ final class SidePanel extends FrameLayout {
         if (ModsPanel.padKey(k, findFocus(), confirm)) return true;   // PEANUTS: Y (details) and X (All off) on the Mods tab
         boolean lost = findFocus() == null || isInTouchMode();
         if (k == back) InGamePanel.panelBack(this);   // PEANUTS: back to the game menu when that opened the quick menu, else to the game
-        else if (k == KeyEvent.KEYCODE_BUTTON_L1 || k == KeyEvent.KEYCODE_BUTTON_R1) { if (lost) ensureFocus(); showTab(PadPanel.tab(tab, k == KeyEvent.KEYCODE_BUTTON_L1 ? -1 : 1, TAB_NAMES.length)); }
+        else if (k == KeyEvent.KEYCODE_BUTTON_L1 || k == KeyEvent.KEYCODE_BUTTON_R1) {
+            if (lost) ensureFocus();
+            int step = k == KeyEvent.KEYCODE_BUTTON_L1 ? -1 : 1, next = tab;
+            for (int tries = 0; tries < TAB_NAMES.length; tries++) {
+                next = PadPanel.tab(next, step, TAB_NAMES.length);
+                if (!dev.peanuts.ingame.Rail.isDisabled(TAB_NAMES[next])) break;
+            }
+            showTab(next);
+        }
         else if (k == confirm || k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER) { if (lost) ensureFocus(); else activate(); }   // the first press only shows where the focus is
         return true;
     }

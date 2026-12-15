@@ -52,6 +52,8 @@ final class ModsPanel {
         if (mods) names.add(MODS);
         if (dev.peanuts.amiibo.AmiiboTab.wanted(a, titleId)) names.add(dev.peanuts.amiibo.AmiiboTab.NAME);   // PEANUTS: the amiibo tab for a game that uses amiibo (#582)
         if (dev.peanuts.local.LocalStart.on() || dev.peanuts.Bridge.localRoomSafe().present || dev.peanuts.play.PlayMode.online().offered()) names.add(PLAYERS);   // Peanuts Local: who is in the room (dev.peanuts.ingame.PlayersTab); PEANUTS: from the start, not only once the game made its node
+        else if (dev.peanuts.play.PlayMode.inEdenMode()) names.add(names.size(), PLAYERS);   // PEANUTS: keep Players visible & disabled in the rail while connected to Eden Room
+        dev.peanuts.ingame.Rail.disabled(dev.peanuts.play.PlayMode.inEdenMode() ? PLAYERS : null);
         names.add("Controls");
         names.add("General");
         SidePanel.TAB_NAMES = names.toArray(new String[0]);
@@ -60,6 +62,7 @@ final class ModsPanel {
         SidePanel.TAB_CONTROLS = names.indexOf("Controls");
         SidePanel.TAB_GENERAL = SidePanel.TAB_NAMES.length - 1;
         String want = dev.peanuts.amiibo.AmiiboTab.openOn(opened ? was : ModsTab.lastTab(a));   // the first opening of this run: the tab shown last, in this run or an earlier one; PEANUTS: the amiibo card's Choose opens on the amiibo tab
+        if (dev.peanuts.ingame.Rail.isDisabled(want)) want = InGamePeanuts.TAB;
         opened = true;
         for (int i = 0; i < SidePanel.TAB_NAMES.length; i++) if (SidePanel.TAB_NAMES[i].equals(want)) return i;
         return Math.min(tab, SidePanel.TAB_NAMES.length - 1);

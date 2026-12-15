@@ -125,46 +125,25 @@ flowchart TD
 
 ---
 
-### Phase 5: Live Lobby, Persistent Room Service & In-Game Indicator (Next — Ponytail-Simplified)
-Goal: Match Eden's lobby workflow — connect to an Eden room directly from the Library **before** launching any game, inspect live player list & chat in the Lobby, stay connected in the background when navigating back to Library or launching/exiting games, and display a live in-game corner indicator — without touching Peanuts Local.
+### Phase 5: Live Lobby, Persistent Room Service & Built-in Overlay Status — ✅ Done
+Goal: Match Eden's lobby workflow — connect to an Eden room directly from the Library **before** launching any game, inspect live player list & chat in the Lobby, stay connected in the background when navigating back to Library or launching/exiting games, show room status inside Peanuts' built-in Overlay, and disable (without hiding) Peanuts Local UI controls while connected.
 
-1. **Architecture — Persistent `EdenRoomService` + Local `AF_UNIX` Bridge (Single ENet Connection):**
-   - Run the single ENet client connection in a lightweight Foreground Service (`dev.peanuts.eden.EdenRoomService`, main process, `foregroundServiceType="dataSync"`, `<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />`) that starts only when the user taps **Connect** and stops immediately on **Disconnect**.
-   - Show a quiet ongoing notification while connected (*"Eden Room: <name> • <N>/<Max> players"*, tap to reopen Lobby, plus a **Disconnect** action) so Android does not freeze sockets when `GameActivity` (`:game`) is in the foreground or the app is backgrounded.
-   - Expose a local abstract Unix domain socket (`\0peanuts-eden-<appId>`) verified via `SO_PEERCRED` (`cred.uid == getuid()`) so only this app's `:game` process can attach.
-   - Forward raw Eden wire frames (`[uint32_t be_len][payload]`: `CE_ID_JOIN_SUCCESS`, `CE_ID_ROOM_INFORMATION`, `CE_ID_LDN_PACKET`, `CE_ID_PROXY_PACKET`) over `AF_UNIX`:
-     - Zero `NameCollision` / `IpCollision` races and zero `"left / joined"` spam on game launch/exit.
-     - Chat history (in-memory ring buffer, ~200 messages) persists across launching and exiting games.
+1. **Architecture — In-App `EdenRoomService` + Local `AF_UNIX` Bridge (Single ENet Connection, No Notification):**
+   - Run the single ENet client connection in `dev.peanuts.eden.EdenRoomService` (`android:exported="false"`, `android:stopWithTask="true"`, `onTaskRemoved()` disconnects cleanly when the app is closed; zero foreground notification).
+   - While playing, `GameActivity` (`:game`) holds an active `bindService(..., 0)` binding to `EdenRoomService`, keeping the main process elevated while `:game` is in front and clearing `SetGameInfo` automatically in `onUnbind()` (returning `true` so subsequent game launches rebind and unbind cleanly).
+   - Expose a local abstract Unix domain socket (`\0peanuts-eden-<appId>`) verified via `SO_PEERCRED` (`cred.uid == getuid()`) so only this app's `:game` process can attach. Liveness marker `files/eden/ipc` stores `<pid>\n<socket_name>` verified via `/proc/<pid>` without touching the data socket.
+   - Forward raw Eden wire frames (`[uint32_t be_len][payload]`: `CE_ID_JOIN_SUCCESS`, `CE_ID_ROOM_INFORMATION`, `CE_ID_LDN_PACKET`, `CE_ID_PROXY_PACKET`) over `AF_UNIX` using a single multi-fd `poll()` across ENet + IPC sockets (`< 0.1ms` wakeup).
 2. **Native Persistent Lobby Library (`libnxeden.so`) & `:game` IPC Transport (Zero New Env Switches):**
-   - Add `dm/peanuts/coop_eden/eden_lobby.h`, `eden_lobby.c`, and `eden_lobby_jni.c`, built as `libnxeden.so` in `android/app/src/main/cpp/CMakeLists.txt` (linked against static `enet` + `log`, 16 KB page aligned).
-   - Parse and retain full `CE_ID_ROOM_INFORMATION` (room name, description, host, max slots, per-member nickname, `fake_ip`, game name, game ID), `CE_ID_CHAT_MESSAGE`, `CE_ID_STATUS_MESSAGE` (join/leave/kick/ban), `CE_ID_SET_GAME_INFO`, and exact server refusal/error reasons.
-   - Reuse existing **`DM_EDEN_ROOM=ipc:<abstract_socket>`** in `dm/peanuts/coop_eden/eden_room.c` (in `libnxhost.so`):
-     - Zero new entries in `env_switches.tsv` or `advanced_settings.tsv`.
-     - Zero changes to `hle_coop.c`, `peanuts_jni.c`, or `Native.java`.
-     - Direct `DM_EDEN_ROOM=<host>:<port>` continues working for CLI and unit tests.
-     - `eden_room.c` stays lazy-initialized (only attaches to `AF_UNIX` when a game actually calls `nn::ldn` / `nn::socket`, leaving single-player games untouched).
-3. **Android Lobby & Chat UI (Replaces v1 Modal — Single Source of Truth):**
-   - Replace the v1 `EdenRoom.dialog()` modal with dedicated `dev.peanuts.eden.EdenLobbyActivity` (`Theme.Banana`, `android:windowSoftInputMode="adjustResize"`):
-     - `files/eden/room.txt` stores only the last-used form defaults (Host, Port, Username, Password); live connection state is owned solely by `EdenRoomService`.
-     - **Disconnected / Error view:** 4-field Connect form (Host IP/domain, Port default `24872`, Username `4–20` chars or blank=auto, Password optional), inline server error banner (wrong password, room full, name taken, DNS/timeout), and **Connect** button.
-     - **Connected / Reconnecting view (Lobby):** Top bar with **Back** (returns to Library while staying connected in background), Room name + slot count (`3/8`) + connection dot, and **Disconnect** button.
-       - **Landscape / Tablet:** 2-column split — left: **Players** list (nickname + current game / `"In lobby"`), right: live **Chat** log (messages + dimmed system join/leave events) + message input + **Send** button.
-       - **Portrait / Phone:** Compact tabbed/stacked **Chat** and **Players (N)** views + message input.
-   - **Library Header Button (`MainActivity.headerButtons()`):**
-     - Disconnected: icon only → opens `EdenLobbyActivity` (Connect form).
-     - Connecting / Connected / Reconnecting: live badge (`Eden…`, `Eden (3/8)`, `Eden !`) → clicking returns directly to the active Lobby view.
-4. **In-Game Indicator & `SetGameInfo` (`GameActivity` ↔ `EdenRoomService` via `bindService` + `Messenger`):**
-   - When `GameActivity` starts in Eden mode, it calls `bindService(intent, conn, 0)` (no `BIND_AUTO_CREATE`, no AIDL, no JNI polling) to `EdenRoomService` using Android's built-in `Messenger`:
-     - On bind: sends `(gameName, titleId)` immediately so `EdenRoomService` sends `CE_ID_SET_GAME_INFO` right away (even before the game opens local wireless).
-     - Live status pushes from `EdenRoomService` update a non-interactive (`clickable=false`, `focusable=false`), compact semi-transparent corner pill positioned **top-left** (below optional build tag, avoiding bottom-left touch controls and top-right FPS HUD):
-       - Green dot: `● Eden (3/8)` (connected)
-       - Amber dot: `● Eden (reconnecting…)` (auto-reconnecting)
-       - Red dot: `● Eden (disconnected)` (dropped/kicked)
-     - On game exit or crash: Android automatically invokes `Service.onUnbind()` → `EdenRoomService` clears `SetGameInfo` back to idle automatically.
-   - Completely hidden during offline play and Peanuts Local.
-5. **Launch Routing (`PlayMode.java`):**
-   - Preserve exact precedence: a fresh, matching-`titleId` Peanuts Local armed start (`files/local/armed`) still wins and runs Peanuts Local untouched.
-   - Otherwise, when `EdenRoomService` is active, `PlayMode.lines()` injects `DM_EDEN_ROOM=ipc:<abstract_socket>` and `DM_UID`.
+   - Added `dm/peanuts/coop_eden/eden_lobby.h`, `eden_lobby.c`, and `eden_lobby_jni.c`, built as `libnxeden.so` in `android/app/src/main/cpp/CMakeLists.txt` and whitelisted in `android/app/build.gradle` (`-DCE_NO_ZSTD=1`, linked against static `enet` + `log`, 16 KB page aligned).
+   - Reused existing **`DM_EDEN_ROOM=ipc:<abstract_socket>`** in `dm/peanuts/coop_eden/eden_room.c` (zero new env switches; `eden_room.c` stays lazy-initialized so single-player games remain untouched).
+3. **Android Lobby & Chat UI (`EdenLobbyActivity`, Replaces v1 Modal):**
+   - Full-screen `dev.peanuts.eden.EdenLobbyActivity` (`Theme.Banana`, `adjustResize`, 540 dp capped Connect card on tablets):
+     - **Disconnected / Error view:** 4-field Connect form (pre-filled from `files/eden/room.txt`), inline server error banner, and **Connect** button.
+     - **Connected / Reconnecting view:** Top bar with **Back** (stays connected in background), room name + slot count, and **Disconnect** button; landscape 2-column split (Players list showing nickname + current game / `"In lobby"` with virtual IP hidden; live Chat log + Send bar) and portrait tabbed Chat / Players view.
+   - **Library Header Button (`MainActivity.headerButtons()`):** Icon-only when off; shows compact count badge (`2/8`, `…`, `!`) without `"Eden"` text when active; tapping opens the active Lobby directly.
+4. **Built-in Overlay `"Room"` Item & Disabled Peanuts Local Controls:**
+   - Added `{"room", "Room"}` to `Overlay.ITEMS` & `HudSettings.LABELS` (and `NORMAL` preset) plus multiplayer `IconSpan.ROOM` in `Hud.java`: Pill shows `[multiplayer icon] 2/8`, Table shows `Room | 2/8`, Classic shows `Room 2/8` (green/amber/red; automatically hidden when not in a room, zero extra Android view over `SurfaceView`).
+   - While connected to an Eden Room, Peanuts Local UI controls remain visible and disabled (greyed out): `GamePage` tile, `BottomPanel` Play Together button, and in-game sidebar `Players` rail icon (`Rail.disabled()`, skipped by D-pad and L1/R1). `dm/peanuts/coop/` and `dev/peanuts/local/` remain 100% untouched.
 
 ---
 
@@ -192,7 +171,7 @@ Goal: Match Eden's lobby workflow — connect to an Eden room directly from the 
 1. **Settings Scope & UI Placement:** **Global settings** (stored in `files/eden/room.txt` for multi-process safety) — a **Multiplayer / Eden Room** button in `MainActivity.headerButtons()` (`HomeBar`, always visible in portrait & landscape) opening a **Join-only** modal with 4 fields: **Host (any IP or domain)**, **Port** (default `24872`), **Username**, and **Password (optional)**. No IP range blocking (LAN, Tailscale `100.*`, VPN, public IP, and domains all allowed). Peanuts Local stays completely untouched.
 2. **Scope & Phasing:**
    - **v1 (Phases 1–4 — Done):** Minimal Join-only flow with global 4-field modal (`files/eden/room.txt`) and direct ENet in `:game`.
-   - **Phase 5 (Next):** Persistent `EdenRoomService` + `AF_UNIX` bridge (`DM_EDEN_ROOM=ipc:<socket>`), full-screen `EdenLobbyActivity` replacing v1 modal (stays connected in background on Back; clicking header button reopens Lobby), and `bindService` + `Messenger` top-left corner pill indicator in-game.
+   - **Phase 5 (Done):** In-app `EdenRoomService` (`stopWithTask="true"`, no notification) + `AF_UNIX` bridge (`DM_EDEN_ROOM=ipc:<socket>`), full-screen `EdenLobbyActivity` replacing v1 modal (compact header badge `2/8`, virtual IP hidden), built-in Overlay `"Room"` item (`IconSpan.ROOM` in Pill/Table/Classic), and Peanuts Local UI controls kept visible-but-disabled while connected.
    - **Phase 6 (Deferred):** Host Eden Room UI & server in `EdenRoomService`.
-3. **In-Game Status (Phase 5):** Permanent corner pill indicator only (`● Eden (N/Max)` / reconnecting / disconnected); in-game chat UI stays out of scope for Phase 5.
+3. **In-Game Status (Phase 5):** Integrated into Peanuts' built-in Overlay (`Room`, using `IconSpan.ROOM` in Pill mode); in-game chat UI stays out of scope for Phase 5.
 4. **Test APK Configuration:** Side-by-side custom app ID (`-PnxGenericHost=true -PnxAppId=custom -PnxLabel="Peanuts Eden"`).

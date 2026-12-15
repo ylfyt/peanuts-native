@@ -93,6 +93,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private boolean routeReady;
 
     private dev.peanuts.ui.GameControls.Host controlsHost;   // PEANUTS: this screen's controls (GameControls.clear)
+    private dev.peanuts.eden.EdenInGameOverlay edenOverlay;   // PEANUTS: Eden Room SetGameInfo + Overlay Room feed (Phase 5)
     private android.content.BroadcastReceiver peanutsCtl;   // PEANUTS: the adb control's live game commands (dev.peanuts.ctl.GameLink)
     private final dev.peanuts.display.RotationWatch rotationWatch = new dev.peanuts.display.RotationWatch(this, ui, Native::motionRotation);   // PEANUTS: the display rotation the host maps the phone's motion sensors with, every turn (#811)
 
@@ -145,6 +146,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             int top = b + ((FrameLayout.LayoutParams) tag.getLayoutParams()).topMargin;
             if (lp.topMargin != top) { lp.topMargin = top; overlay.post(overlay::requestLayout); }
         });
+        edenOverlay = dev.peanuts.eden.EdenInGameOverlay.attach(this, id, getIntent().getStringExtra("name"));
         fps = overlayText(Gravity.TOP | Gravity.END, 0.85f);
         root.addView(fps, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END));
         // The same two blocks for the host's present, which draws them into the game's images (Overlay.Block): the views show only when it does not
@@ -1367,6 +1369,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
      */
     @Override protected void onDestroy() {
         dev.peanuts.ui.GameControls.clear(controlsHost);   // PEANUTS: no game, no controls on the stats page (unless a newer screen of the game set its own)
+        if (edenOverlay != null) { edenOverlay.detach(); edenOverlay = null; }
         dev.peanuts.ctl.GameLink.unregister(this, peanutsCtl);   // PEANUTS
         peanutsCtl = null;
         runningDisplayMode.clear(this);   // PEANUTS: release this game window's display request

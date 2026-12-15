@@ -56,6 +56,8 @@ public final class Hud {
     private static final float GIB = 1024f * 1024f * 1024f;
 
     private static volatile String driver;
+    private static volatile String roomVal;
+    private static volatile int roomLevel;
     private static final float[] frames = new float[WINDOW];
 
     @SuppressWarnings("deprecation")
@@ -85,7 +87,23 @@ public final class Hud {
     static String preset(SharedPreferences p) { return p.getString(PRESET, "pill".equals(style(p)) ? "normal" : HudSettings.DEFAULT_PRESET); }
 
     /** Whether an item of the table that Overlay.tick has no switch of its own for is on (the early return) */
-    public static boolean extra(Context c) { return item(c, "graph") || item(c, "driver") || item(c, "power"); }
+    public static boolean extra(Context c) { return item(c, "graph") || item(c, "driver") || item(c, "power") || (item(c, "room") && roomActive()); }
+
+    /** Live multiplayer room status shown when the Room overlay item is on (null clears it). Level: 0 connected, 1 reconnecting, 2 disconnected. */
+    public static void room(String value, int level) { roomVal = value; roomLevel = level; }
+
+    public static boolean roomActive() { String v = roomVal; return v != null && !v.isEmpty(); }
+
+    /** Appends the room status line for the Classic overlay style when active. */
+    public static void appendClassicRoom(SpannableStringBuilder s) {
+        String v = roomVal;
+        if (v == null || v.isEmpty()) return;
+        if (s.length() > 0) s.append('\n');
+        int a = s.length();
+        s.append("Room ").append(v);
+        int col = roomLevel == 2 ? RED : roomLevel == 1 ? 0xFFFFC107 : 0xFF4CAF50;
+        s.setSpan(new ForegroundColorSpan(col), a, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+    }
 
     /** The short driver name the DRV row shows, null before GameActivity set it (the second screen's stats page, dev.peanuts.ui.StatsView) */
     public static String driverName() { return driver; }
@@ -170,6 +188,10 @@ public final class Hud {
             if (rss >= 0) rows.add(row(1, "Game", fmt("%.1f GB", rss / GIB), IconSpan.GAME, 0));
             if (memTotal > 0) rows.add(row(1, "RAM", fmt("%.1f / %.1f GB", (memTotal - memAvail) / GIB, memTotal / GIB) + (memLow ? " low" : ""), IconSpan.RAM,
                     FrameStats.ramLevel(memTotal - memAvail, memTotal, memLow)));
+        }
+        String rv = roomVal;
+        if (item(c, "room") && rv != null && !rv.isEmpty()) {
+            rows.add(row(1, "Room", rv, IconSpan.ROOM, roomLevel));
         }
         String drv = driver;
         if (has.test("driver") && drv != null) { Row r = new Row(2, "", drv); r.color = GREY; rows.add(r); }   // a centred caption (RowSpan), not counted in the width
@@ -451,6 +473,12 @@ public final class Hud {
                 icon(d, IconSpan.RAM, lv);
                 put(d, String.format(Locale.ROOT, "%.1f GB", (memTotal - memAvail) / GIB) + (memLow ? " low" : ""), secondary(lv), SECONDARY_SIZE, false);
             }
+        }
+        String rv = roomVal;
+        if (item(c, "room") && rv != null && !rv.isEmpty()) {
+            int rlv = roomLevel;
+            icon(d, IconSpan.ROOM, rlv);
+            put(d, rv, secondary(rlv), SECONDARY_SIZE, false);
         }
         if (s.length() > 0 && d.length() > 0) s.append(s.length() > chipEnd ? '\u2003' : '\u2002');   // both groups: an em space, twice the room between items, so they read without a line (after the frame rate segment alone, its own tint sets it apart)
         s.append(d);

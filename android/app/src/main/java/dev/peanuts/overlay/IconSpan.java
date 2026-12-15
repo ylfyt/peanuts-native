@@ -12,7 +12,7 @@ import android.text.style.ReplacementSpan;
  * memory stick, POWER a bolt and GAME a pad in the same style (the table draws them too, RowSpan). It replaces one placeholder char; its colour is in the pill's value colours, so Overlay.key still sees a change of state.
  */
 final class IconSpan extends ReplacementSpan {
-    static final int TEMP = 0, BATTERY = 1, RAM = 2, POWER = 3, GAME = 4;
+    static final int TEMP = 0, BATTERY = 1, RAM = 2, POWER = 3, GAME = 4, ROOM = 5;
     private final int kind, color;
 
     IconSpan(int kind, int color) { this.kind = kind; this.color = color; }
@@ -73,6 +73,21 @@ final class IconSpan extends ReplacementSpan {
                 canvas.drawLine(6f, 12.5f, 10f, 12.5f, line);
                 canvas.drawCircle(16f, 12.5f, 1.75f, fill);
                 break;
+            case ROOM: {
+                canvas.drawCircle(9.5f, 8.25f, 3f, line);
+                Path p1 = new Path();
+                p1.moveTo(3.5f, 18.5f);
+                p1.cubicTo(3.5f, 14.8f, 6.2f, 13.5f, 9.5f, 13.5f);
+                p1.cubicTo(12.8f, 13.5f, 15.5f, 14.8f, 15.5f, 18.5f);
+                canvas.drawPath(p1, line);
+                canvas.drawCircle(16.5f, 9.5f, 2.25f, line);
+                Path p2 = new Path();
+                p2.moveTo(15.2f, 14.1f);
+                p2.cubicTo(17.8f, 14.1f, 20.5f, 15.2f, 20.5f, 18.5f);
+                canvas.drawPath(p2, line);
+                canvas.drawCircle(9.5f, 8.25f, 1.1f, fill);
+                break;
+            }
             default:
                 canvas.drawRoundRect(new RectF(3f, 8f, 21f, 16f), 1f, 1f, line);
                 for (float px : new float[] {7f, 11f, 15f, 19f}) canvas.drawLine(px, 16f, px, 18.5f, line);

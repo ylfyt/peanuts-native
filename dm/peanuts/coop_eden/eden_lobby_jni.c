@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Peanuts Native contributors
+// JNI bridge for dev.peanuts.eden.EdenRoomService (libnxeden.so).
+#include "eden_lobby.h"
+#include <jni.h>
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+
+static JavaVM *g_vm;
+static pthread_mutex_t g_jni_mu = PTHREAD_MUTEX_INITIALIZER;
+static eden_lobby *g_lobby;
+static jobject g_cb_obj;
+static jmethodID g_cb_mid;
+
+static void on_lobby_event(void *user, uint64_t ver) {
+    (void)user;
+    if (!g_vm) return;
+    JNIEnv *env = NULL;
+    int det = 0;
+    if ((*g_vm)->GetEnv(g_vm, (void **)&env, JNI_VERSION_1_6) == JNI_EDETACHED) {
+        if ((*g_vm)->AttachCurrentThread(g_vm, &env, NULL) != JNI_OK) return;
+        det = 1;
+    }
+    if (env) {
+        jobject obj = NULL; jmethodID mid = NULL;
+        pthread_mutex_lock(&g_jni_mu);
+        if (g_cb_obj && g_cb_mid) { obj = (*env)->NewLocalRef(env, g_cb_obj); mid = g_cb_mid; }
+        pthread_mutex_unlock(&g_jni_mu);
+        if (obj && mid) {
+            (*env)->CallVoidMethod(env, obj, mid, (jlong)ver);
+            (*env)->ExceptionClear(env);
+            (*env)->DeleteLocalRef(env, obj);
+        }
+    }
+    if (det) (*g_vm)->DetachCurrentThread(g_vm);
+}
+
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
+    (void)reserved;
+    g_vm = vm;
+    return JNI_VERSION_1_6;
+}
+
+static void clean_utf8(char *dst, size_t cap, const char *src) {
+    if (!cap) return;
+    size_t j = 0;
+    for (size_t i = 0; src && src[i] && j + 1 < cap; i++) {
+        uint8_t b = (uint8_t)src[i];
+        dst[j++] = (b == '\t' || b == '\r' || b == '\n') ? ' ' : (char)b;
+    }
+    dst[j] = 0;
+}
+
+JNIEXPORT void JNICALL Java_dev_peanuts_eden_EdenLobbyNative_init(JNIEnv *env, jclass cls, jobject listener) {
+    (void)cls;
+    pthread_mutex_lock(&g_jni_mu);
+    if (g_cb_obj) { (*env)->DeleteGlobalRef(env, g_cb_obj); g_cb_obj = NULL; g_cb_mid = NULL; }
+    if (listener) {
+        jclass lc = (*env)->GetObjectClass(env, listener);
+        g_cb_mid = lc ? (*env)->GetMethodID(env, lc, "onLobbyChanged", "(J)V") : NULL;
+        if (lc) (*env)->DeleteLocalRef(env, lc);
+        if (g_cb_mid) g_cb_obj = (*env)->NewGlobalRef(env, listener);
+    }
+    if (!g_lobby) g_lobby = eden_lobby_create(on_lobby_event, NULL);
+    pthread_mutex_unlock(&g_jni_mu);
+}
+
+JNIEXPORT jint JNICALL Java_dev_peanuts_eden_EdenLobbyNative_connect(
+        JNIEnv *env, jclass cls, jstring jhost, jint port, jstring jnick, jstring jpass, jstring jipc) {
+    (void)cls;
+    if (!g_lobby || !jhost) return -1;
+    const char *host = (*env)->GetStringUTFChars(env, jhost, NULL);
+    const char *nick = jnick ? (*env)->GetStringUTFChars(env, jnick, NULL) : NULL;
+    const char *pass = jpass ? (*env)->GetStringUTFChars(env, jpass, NULL) : NULL;
+    const char *ipc = jipc ? (*env)->GetStringUTFChars(env, jipc, NULL) : NULL;
+    int r = eden_lobby_connect(g_lobby, host, (uint16_t)port, nick, pass, ipc);
+    if (host) (*env)->ReleaseStringUTFChars(env, jhost, host);
+    if (nick) (*env)->ReleaseStringUTFChars(env, jnick, nick);
+    if (pass) (*env)->ReleaseStringUTFChars(env, jpass, pass);
+    if (ipc) (*env)->ReleaseStringUTFChars(env, jipc, ipc);
+    return r;
+}
+
+JNIEXPORT void JNICALL Java_dev_peanuts_eden_EdenLobbyNative_disconnect(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    if (g_lobby) eden_lobby_disconnect(g_lobby);
+}
+
+JNIEXPORT void JNICALL Java_dev_peanuts_eden_EdenLobbyNative_setGame(JNIEnv *env, jclass cls, jstring jname, jlong titleId) {
+    (void)cls;
+    if (!g_lobby) return;
+    const char *name = jname ? (*env)->GetStringUTFChars(env, jname, NULL) : "";
+    eden_lobby_set_game(g_lobby, name, (uint64_t)titleId);
+    if (jname && name) (*env)->ReleaseStringUTFChars(env, jname, name);
+}
+
+JNIEXPORT jint JNICALL Java_dev_peanuts_eden_EdenLobbyNative_sendChat(JNIEnv *env, jclass cls, jstring jtext) {
+    (void)cls;
+    if (!g_lobby || !jtext) return -1;
+    const char *text = (*env)->GetStringUTFChars(env, jtext, NULL);
+    int r = eden_lobby_send_chat(g_lobby, text);
+    if (text) (*env)->ReleaseStringUTFChars(env, jtext, text);
+    return r;
+}
+
+JNIEXPORT jstring JNICALL Java_dev_peanuts_eden_EdenLobbyNative_snapshot(JNIEnv *env, jclass cls) {
+    (void)cls;
+    if (!g_lobby) return (*env)->NewStringUTF(env, "H\t0\t0\t\t\t0\t\t\n");
+    eden_lobby_snapshot_t *s = malloc(sizeof *s);
+    if (!s) return (*env)->NewStringUTF(env, "H\t0\t0\t\t\t0\t\t\n");
+    eden_lobby_snapshot(g_lobby, s);
+
+    size_t cap = 4096 + (size_t)s->nmembers * 256 + (size_t)s->nchat * 600;
+    char *out = malloc(cap);
+    if (!out) { free(s); return (*env)->NewStringUTF(env, "H\t0\t0\t\t\t0\t\t\n"); }
+
+    char rname[128], err[192], host[256], nick[24];
+    clean_utf8(rname, sizeof rname, s->room_name);
+    clean_utf8(err, sizeof err, s->error);
+    clean_utf8(host, sizeof host, s->host_addr);
+    clean_utf8(nick, sizeof nick, s->nick);
+
+    int pos = snprintf(out, cap, "H\t%d\t%u\t%s\t%s\t%llu\t%s:%u\t%s\t%u.%u.%u.%u\n",
+                       s->state, (unsigned)s->slots, rname, err, (unsigned long long)s->version,
+                       host, (unsigned)s->port, nick,
+                       s->fake_ip[0], s->fake_ip[1], s->fake_ip[2], s->fake_ip[3]);
+
+    for (int i = 0; i < s->nmembers && pos > 0 && (size_t)pos + 300 < cap; i++) {
+        char mn[24], mg[128];
+        clean_utf8(mn, sizeof mn, s->members[i].nick);
+        clean_utf8(mg, sizeof mg, s->members[i].game_name);
+        int w = snprintf(out + pos, cap - (size_t)pos, "M\t%s\t%u.%u.%u.%u\t%s\t%016llx\n",
+                         mn, s->members[i].fake_ip[0], s->members[i].fake_ip[1],
+                         s->members[i].fake_ip[2], s->members[i].fake_ip[3],
+                         mg, (unsigned long long)s->members[i].game_id);
+        if (w > 0 && (size_t)w < cap - (size_t)pos) pos += w;
+    }
+    for (int i = 0; i < s->nchat && pos > 0 && (size_t)pos + 600 < cap; i++) {
+        char cs[24], ct[512];
+        clean_utf8(cs, sizeof cs, s->chat[i].sender);
+        clean_utf8(ct, sizeof ct, s->chat[i].text);
+        int w = snprintf(out + pos, cap - (size_t)pos, "C\t%llu\t%d\t%s\t%s\n",
+                         (unsigned long long)s->chat[i].id, s->chat[i].is_system, cs, ct);
+        if (w > 0 && (size_t)w < cap - (size_t)pos) pos += w;
+    }
+
+    jstring js = (*env)->NewStringUTF(env, out);
+    free(out);
+    free(s);
+    return js;
+}

@@ -34,13 +34,14 @@ public final class HudSettings {
             {"tag", "Build tag"},
             {"memory", "Memory: the game's and the phone's"},
             {"power", "Power draw (W)"},
+            {"room", "Room"},
     };
     private static final String MASTER = "Show the overlay over the game";
 
     /** The preset the row names before the player picked one: every item is on until then (Prefs.overlayItem and Hud.item default to true), which is Full */
     static final String DEFAULT_PRESET = "full";
     static final String[] MINIMAL = {"fps", "graph"};
-    static final String[] NORMAL = {"fps", "graph", "throttle", "soc", "battery", "driver", "tag", "power"};
+    static final String[] NORMAL = {"fps", "graph", "throttle", "soc", "battery", "driver", "tag", "power", "room"};
 
     /**
      * The table's rows for each preset, for testing and reviews: Minimal the frame rate and its graph (a clean recording), Normal adds how smooth it is (1% low,

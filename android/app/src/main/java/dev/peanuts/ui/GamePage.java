@@ -806,8 +806,14 @@ public final class GamePage {
                     && Boolean.TRUE.equals(dev.peanuts.local.PlayTogether.offered(f.titleId, f.packDir, () -> { }))) again.run();
         });
         if (!Boolean.TRUE.equals(on)) return null;
-        View t = tile(a, LOCAL, dev.peanuts.local.LocalText.TILE_LINE, false, upright);
-        t.setOnClickListener(Feel.row(v -> dev.peanuts.local.PlayTogether.open(a, f.titleId, f.name, f.gameDir, f.packDir, f.play)));
+        boolean edenOn = dev.peanuts.eden.EdenRoomService.current().isSessionOpen();
+        View t = tile(a, LOCAL, edenOn ? "Disconnect Eden Room to use Peanuts Local" : dev.peanuts.local.LocalText.TILE_LINE, false, upright);
+        if (edenOn) {
+            t.setEnabled(false);
+            t.setAlpha(0.42f);
+        } else {
+            t.setOnClickListener(Feel.row(v -> dev.peanuts.local.PlayTogether.open(a, f.titleId, f.name, f.gameDir, f.packDir, f.play)));
+        }
         localTile = t;
         return t;
     }

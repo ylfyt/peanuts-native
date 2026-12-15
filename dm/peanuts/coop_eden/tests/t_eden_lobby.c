@@ -1,0 +1,169 @@
+// Loopback test for persistent Eden lobby + AF_UNIX bridge to :game IPC client (Phase 5).
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+#include "../eden_lobby.h"
+#include "../coop_eden_api.h"
+#include <assert.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+static uint64_t mnow(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
+}
+
+static atomic_int g_cb_count;
+static void on_cb(void *u, uint64_t ver) {
+    (void)u; (void)ver;
+    atomic_fetch_add(&g_cb_count, 1);
+}
+
+static uint16_t pick_port(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (uint16_t)(30000 + ((ts.tv_nsec ^ (long)getpid()) % 20000));
+}
+
+int main(void) {
+    uint16_t port = pick_port();
+    char host_spec[64], join_spec[64], ipc_name[64], ipc_env[80];
+    snprintf(host_spec, sizeof host_spec, "host:%u", port);
+    snprintf(join_spec, sizeof join_spec, "127.0.0.1:%u", port);
+    snprintf(ipc_name, sizeof ipc_name, "peanuts-eden-test-%ld", (long)getpid());
+    snprintf(ipc_env, sizeof ipc_env, "ipc:%s", ipc_name);
+
+    // 1. Start test server host via existing coop_eden_env_node
+    setenv("DM_EDEN_ROOM", host_spec, 1);
+    setenv("DM_EDEN_NICK", "LobbyHost", 1);
+    setenv("DM_EDEN_PASS", "secretpw", 1);
+    coop_eden_hooks hh = {0};
+    coop_eden_node *host = coop_eden_env_node(&hh);
+    assert(host != NULL);
+    assert(coop_eden_ldn_initialize(host) == 0);
+    for (uint64_t dl = mnow() + 3000; coop_eden_ldn_ipv4(host, &(uint32_t){0}, &(uint32_t){0}) != 0 && mnow() < dl;) {
+        struct timespec ts = {0, 10000000};
+        nanosleep(&ts, NULL);
+    }
+    uint32_t hip = 0, hmask = 0;
+    assert(coop_eden_ldn_ipv4(host, &hip, &hmask) == 0);
+    assert(coop_eden_ldn_open_ap(host) == 0);
+    uint8_t netcfg[0x20] = {0}, sec[0x44] = {0}, usr[0x30] = {0};
+    // local_communication_id = 0x0100000000001234, node_count_max = 4, version = 1
+    uint64_t lcid = 0x0100000000001234ull;
+    memcpy(netcfg, &lcid, 8);
+    netcfg[0x12] = 4;
+    netcfg[0x14] = 1;
+    memcpy(usr, "LobbyHost", 9);
+    assert(coop_eden_ldn_create_network(host, netcfg, sec, usr) == 0);
+
+    eden_lobby *l = eden_lobby_create(on_cb, NULL);
+    assert(l != NULL);
+    eden_lobby_snapshot_t *snap = malloc(sizeof *snap);
+    assert(snap != NULL);
+
+    // 2. Wrong password fails cleanly (EDEN_LOBBY_FAILED, not spinning forever)
+    assert(eden_lobby_connect(l, "127.0.0.1", port, "LobbyGuest", "wrongpw", ipc_name) == 0);
+    for (uint64_t dl = mnow() + 3000; mnow() < dl;) {
+        eden_lobby_snapshot(l, snap);
+        if (snap->state == EDEN_LOBBY_FAILED) break;
+        struct timespec ts = {0, 10000000};
+        nanosleep(&ts, NULL);
+    }
+    assert(snap->state == EDEN_LOBBY_FAILED);
+    assert(strstr(snap->error, "Wrong") != NULL);
+
+    // 3. Connect with valid password -> CONNECTED + members + chat + SetGameInfo
+    assert(eden_lobby_connect(l, "127.0.0.1", port, "LobbyGuest", "secretpw", ipc_name) == 0);
+    for (uint64_t dl = mnow() + 3000; mnow() < dl;) {
+        eden_lobby_snapshot(l, snap);
+        if (snap->state == EDEN_LOBBY_CONNECTED && snap->nmembers >= 2) break;
+        struct timespec ts = {0, 10000000};
+        nanosleep(&ts, NULL);
+    }
+    assert(snap->state == EDEN_LOBBY_CONNECTED);
+    assert(snap->nmembers == 2);
+    assert(strcmp(snap->room_name, "LobbyHost's room") == 0);
+    assert(atomic_load(&g_cb_count) > 0);
+
+    assert(eden_lobby_send_chat(l, "hello from lobby") == 0);
+    eden_lobby_set_game(l, "Super Mario 3D World", 0x010028600EBDA000ull);
+    for (uint64_t dl = mnow() + 3000; mnow() < dl;) {
+        eden_lobby_snapshot(l, snap);
+        int found_game = 0;
+        for (int i = 0; i < snap->nmembers; i++) {
+            if (!strcmp(snap->members[i].nick, "LobbyGuest") && !strcmp(snap->members[i].game_name, "Super Mario 3D World")) {
+                found_game = 1;
+            }
+        }
+        if (found_game) break;
+        struct timespec ts = {0, 10000000};
+        nanosleep(&ts, NULL);
+    }
+    int found_chat = 0, found_game = 0;
+    for (int i = 0; i < snap->nchat; i++) {
+        if (!snap->chat[i].is_system && !strcmp(snap->chat[i].sender, "LobbyGuest") && !strcmp(snap->chat[i].text, "hello from lobby")) {
+            found_chat = 1;
+        }
+    }
+    for (int i = 0; i < snap->nmembers; i++) {
+        if (!strcmp(snap->members[i].nick, "LobbyGuest") && snap->members[i].game_id == 0x010028600EBDA000ull) found_game = 1;
+    }
+    assert(found_chat && found_game);
+
+    // 4. Attach :game IPC client (DM_EDEN_ROOM=ipc:...) and verify LDN Scan discovers host network
+    setenv("DM_EDEN_ROOM", ipc_env, 1);
+    unsetenv("DM_EDEN_NICK");
+    unsetenv("DM_EDEN_PASS");
+    coop_eden_hooks gh = {0};
+    coop_eden_node *game = coop_eden_env_node(&gh);
+    assert(game != NULL);
+    for (uint64_t dl = mnow() + 3000; mnow() < dl;) {
+        uint32_t gip = 0, gmask = 0;
+        if (coop_eden_ldn_ipv4(game, &gip, &gmask) == 0 && gip != 0) break;
+        struct timespec ts = {0, 10000000};
+        nanosleep(&ts, NULL);
+    }
+    uint32_t gip = 0, gmask = 0;
+    assert(coop_eden_ldn_ipv4(game, &gip, &gmask) == 0 && gip != 0);
+    assert(coop_eden_ldn_initialize(game) == 0);
+    assert(coop_eden_ldn_open_station(game) == 0);
+    uint8_t filter[0x60] = {0};
+    int count = 0;
+    uint8_t scan_out[16 * 0x480];
+    assert(coop_eden_ldn_scan(game, scan_out, &count, 16, filter, 0) == 0);
+    assert(count == 1);
+
+    // 5. Destroy :game client and re-attach a second :game client while persistent lobby stays connected
+    coop_eden_destroy(game);
+    eden_lobby_snapshot(l, snap);
+    assert(snap->state == EDEN_LOBBY_CONNECTED);
+    eden_lobby_set_game(l, "", 0);
+
+    coop_eden_node *game2 = coop_eden_env_node(&gh);
+    assert(game2 != NULL);
+    for (uint64_t dl = mnow() + 3000; mnow() < dl;) {
+        uint32_t g2 = 0, m2 = 0;
+        if (coop_eden_ldn_ipv4(game2, &g2, &m2) == 0 && g2 == gip) break;
+        struct timespec ts = {0, 10000000};
+        nanosleep(&ts, NULL);
+    }
+    uint32_t g2 = 0, m2 = 0;
+    assert(coop_eden_ldn_ipv4(game2, &g2, &m2) == 0 && g2 == gip);
+    coop_eden_destroy(game2);
+
+    eden_lobby_disconnect(l);
+    eden_lobby_snapshot(l, snap);
+    assert(snap->state == EDEN_LOBBY_OFF);
+
+    free(snap);
+    eden_lobby_destroy(l);
+    coop_eden_destroy(host);
+    printf("OK: t_eden_lobby all assertions passed\n");
+    return 0;
+}

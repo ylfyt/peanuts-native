@@ -182,7 +182,7 @@ class Wiring(unittest.TestCase):
         block = block[:block.index('};')]
         labels = re.findall(r'\{"(\w+)", "([^"]*)"\}', block)
         self.assertEqual(sorted(items), sorted(labels))
-        self.assertEqual(len(items), 11)
+        self.assertEqual(len(items), 12)
 
     def test_prefs_file_name(self):
         p = (NX / 'Prefs.java').read_text()

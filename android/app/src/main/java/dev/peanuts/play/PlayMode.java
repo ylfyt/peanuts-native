@@ -163,6 +163,9 @@ public final class PlayMode {
         Log.i(TAG, "online for this start: on" + (LocalStart.on() ? ", with Peanuts Local" : ""));
     }
 
+    /** Whether this start is running inside an active side-by-side Eden Room session. */
+    public static boolean inEdenMode() { return edenMode; }
+
     /** This run's online play: on, or why not (OnlineRun.NONE before a start, and in a run PlayMode did not start) */
     public static OnlineRun online() { return online; }
 

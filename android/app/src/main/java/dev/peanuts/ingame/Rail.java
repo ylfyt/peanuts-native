@@ -196,7 +196,7 @@ public final class Rail {
     }
 
     private void focusable(boolean all) {
-        for (int k = 0; k < items.size(); k++) items.get(k).setFocusable(all || (!onGame && k == selected));
+        for (int k = 0; k < items.size(); k++) items.get(k).setFocusable(!isDisabledAt(k) && (all || (!onGame && k == selected)));
         if (gameItem != null) gameItem.setFocusable(all || onGame);
     }
 
@@ -252,6 +252,7 @@ public final class Rail {
 
     /** A tab picked on the rail: from Game back to the panel's rows, and the panel to that tab unless it shows it already */
     private void pick(int i) {
+        if (isDisabledAt(i)) return;
         boolean was = onGame;
         if (onGame) leaveGame();
         if (i != selected && show != null) show.accept(i);
@@ -299,10 +300,22 @@ public final class Rail {
     public void step(int dir) {
         int n = names.length;
         if (n == 0) return;
-        if (gameRows == null) { if (show != null) show.accept(Math.floorMod(selected + dir, n)); return; }
-        int at = onGame ? -1 : selected, to = at + dir;   // -1 is Game
-        if (to < -1) to = n - 1;
-        if (to >= n) to = -1;
+        if (gameRows == null) {
+            int to = selected;
+            for (int tries = 0; tries < n; tries++) {
+                to = Math.floorMod(to + dir, n);
+                if (!isDisabledAt(to)) break;
+            }
+            if (show != null && !isDisabledAt(to)) show.accept(to);
+            return;
+        }
+        int at = onGame ? -1 : selected, to = at;
+        for (int tries = 0; tries <= n; tries++) {
+            to += dir;
+            if (to < -1) to = n - 1;
+            if (to >= n) to = -1;
+            if (to == -1 || !isDisabledAt(to)) break;
+        }
         View f = tabs.getRootView().findFocus();
         boolean inRows = f != null && !inside(f, tabs) && !inside(f, head);   // the controller was in the rows: it stays in the rows of the next tab
         if (to == -1) game(); else pick(to);
@@ -337,17 +350,34 @@ public final class Rail {
                     tabs.addView(item, lp);
                 }
             }
-            // Up and down stay on the rail (the next item by id): the nearest focusable below the last tab would be a row of the content, since the
+            // Up and down stay on the rail (the next enabled item by id): the nearest focusable below the last tab would be a row of the content, since the
             // settings sit at the rail's bottom
-            List<View> all = new ArrayList<>();
-            if (gameItem != null) all.add(gameItem);
-            all.addAll(items);
-            for (int i = 0; i < all.size(); i++) {
-                all.get(i).setNextFocusUpId(all.get(Math.max(0, i - 1)).getId());
-                all.get(i).setNextFocusDownId(all.get(Math.min(all.size() - 1, i + 1)).getId());
-            }
+            linkFocusChain();
         }
+        applyDisabled();
         select(tab);
+    }
+
+    private void linkFocusChain() {
+        List<View> all = new ArrayList<>();
+        if (gameItem != null) all.add(gameItem);
+        for (int i = 0; i < items.size(); i++) if (!isDisabledAt(i)) all.add(items.get(i));
+        for (int i = 0; i < all.size(); i++) {
+            all.get(i).setNextFocusUpId(all.get(Math.max(0, i - 1)).getId());
+            all.get(i).setNextFocusDownId(all.get(Math.min(all.size() - 1, i + 1)).getId());
+        }
+    }
+
+    private void applyDisabled() {
+        for (int i = 0; i < items.size(); i++) {
+            boolean dis = isDisabledAt(i);
+            View it = items.get(i);
+            it.setEnabled(!dis);
+            it.setClickable(!dis);
+            it.setAlpha(dis ? 0.32f : 1f);
+            if (dis) it.setFocusable(false);
+        }
+        linkFocusChain();
     }
 
     private void select(int tab) {
@@ -364,9 +394,9 @@ public final class Rail {
         boolean any = false;
         for (int i = 0; i < items.size(); i++) {
             ImageView ic = (ImageView) ((FrameLayout) items.get(i)).getChildAt(0);
-            boolean glow = names[i].equals(litTab);
+            boolean glow = !isDisabledAt(i) && names[i].equals(litTab);
             any |= glow;
-            Drawable d = Look.icon(c, iconOf(names[i]), glow || !onGame && i == selected ? Look.Ink.SELECTED : Look.Ink.REST);
+            Drawable d = Look.icon(c, iconOf(names[i]), !isDisabledAt(i) && (glow || !onGame && i == selected) ? Look.Ink.SELECTED : Look.Ink.REST);
             if (d != null) ic.setImageDrawable(d);
             items.get(i).setBackground(glow ? ring() : null);
         }
@@ -401,8 +431,21 @@ public final class Rail {
 
     private static final java.util.Set<Rail> live = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
     private static String litTab;
+    private static String disabledTab;
     private Drawable ring;
     private android.animation.ValueAnimator breath;
+
+    private boolean isDisabledAt(int i) { return i >= 0 && i < names.length && isDisabled(names[i]); }
+
+    /** Whether {@code tab} is currently shown dimmed and non-interactive on the rail. */
+    public static boolean isDisabled(String tab) { return tab != null && tab.equals(disabledTab); }
+
+    /** Shows {@code tab} grayed out and disabled on every rail (null clears it). */
+    public static void disabled(String tab) {
+        if (java.util.Objects.equals(tab, disabledTab)) return;
+        disabledTab = tab;
+        for (Rail r : live) if (r.names != null) { r.applyDisabled(); r.paintIcons(); }
+    }
 
     /** Lights a tab by its name (null: none): its icon in the selected colours with a banana ring that breathes slowly, on every rail there is */
     public static void lit(String tab) {

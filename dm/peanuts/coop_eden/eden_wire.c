@@ -1,10 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Peanuts Native contributors
 // SPDX-FileCopyrightText: Eden Emulator Project, yuzu Emulator Project, Citra Emulator Project (src/network/packet.cpp, room_member.cpp: the format)
-// The room protocol's byte format and the zstd frames of proxy payloads.
+// The room protocol's byte format, host/nick validation, abstract Unix IPC framing, and proxy zstd frames.
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "coop_eden.h"
+#include <arpa/inet.h>
+#include <errno.h>
+#include <poll.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
 
 static void grow(ce_w *w, size_t more) {
     if (w->bad || w->n + more <= w->cap) return;
@@ -56,6 +65,7 @@ int ce_parse_ldn(const uint8_t *m, size_t n, ce_ldnp *o) {
     return r.bad ? -1 : 0;
 }
 
+#ifndef CE_NO_ZSTD
 size_t ce_zstd_store(uint8_t *out, size_t cap, const void *src, size_t n) {
     if (cap < CE_ZSTD_BOUND(n) || n > 0xFFFFFFFFu) return 0;
     uint8_t *o = out;
@@ -82,4 +92,150 @@ long ce_zstd_load(uint8_t *out, size_t cap, const void *src, size_t n) {
     if (want >= 0xFFFFFFFFFFFFFFFEull || want > cap) return -1;
     size_t got = ZSTD_decompress(out, (size_t)want, src, n);
     return ZSTD_isError(got) || got != want ? -1 : (long)got;
+}
+#endif
+
+// ---------- validation ----------
+int ce_valid_unicast_ipv4(uint32_t net_ip) {
+    uint32_t ip = ntohl(net_ip);
+    return ip != 0 && ip != 0xFFFFFFFFu && (ip >> 28) != 14;
+}
+int ce_valid_nick(const char *s) {
+    size_t k = strlen(s);
+    if (k < 4 || k > 20) return 0;
+    for (; *s; s++) if (!((*s >= 'a' && *s <= 'z') || (*s >= 'A' && *s <= 'Z') || (*s >= '0' && *s <= '9') || *s == ' ' || *s == '.' || *s == '_' || *s == '-')) return 0;
+    return 1;
+}
+int ce_valid_host_chars(const char *s) {
+    size_t k = strlen(s);
+    if (!k || k > 253) return 0;
+    for (size_t i = 0; i < k; i++) {
+        char c = s[i];
+        int ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '-';
+        if (!ok) return 0;
+    }
+    return s[0] != '.' && s[0] != '-' && s[k - 1] != '-' && strcmp(s, ".") != 0;
+}
+
+// ---------- abstract AF_UNIX IPC framing ----------
+static socklen_t unix_addr(struct sockaddr_un *sa, const char *abs_name) {
+    size_t n = abs_name ? strlen(abs_name) : 0;
+    if (!n || n + 1 >= sizeof sa->sun_path) return 0;
+    memset(sa, 0, sizeof *sa);
+    sa->sun_family = AF_UNIX;
+    sa->sun_path[0] = 0;
+    memcpy(sa->sun_path + 1, abs_name, n);
+    return (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + n);
+}
+
+static int peer_uid_ok(int fd) {
+#ifdef SO_PEERCRED
+    struct ucred cred;
+    socklen_t cl = sizeof cred;
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &cred, &cl) != 0) return 0;
+    return cred.uid == getuid();
+#else
+    (void)fd;
+    return 1;
+#endif
+}
+
+int ce_ipc_listen(const char *abs_name) {
+    struct sockaddr_un sa; socklen_t sl = unix_addr(&sa, abs_name);
+    if (!sl) return -1;
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    if (bind(fd, (struct sockaddr *)&sa, sl) != 0 || listen(fd, 4) != 0) { close(fd); return -1; }
+    return fd;
+}
+
+int ce_ipc_accept(int listen_fd) {
+    int fd = accept4(listen_fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
+    if (fd < 0) return -1;
+    if (!peer_uid_ok(fd)) { close(fd); return -1; }
+    return fd;
+}
+
+int ce_ipc_connect(const char *abs_name) {
+    struct sockaddr_un sa; socklen_t sl = unix_addr(&sa, abs_name);
+    if (!sl) return -1;
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    if (connect(fd, (struct sockaddr *)&sa, sl) != 0 || !peer_uid_ok(fd)) { close(fd); return -1; }
+    return fd;
+}
+
+static int write_all(int fd, const uint8_t *p, size_t n) {
+    size_t sent = 0;
+    while (sent < n) {
+        ssize_t w = send(fd, p + sent, n - sent, MSG_NOSIGNAL);
+        if (w > 0) { sent += (size_t)w; continue; }
+        if (w < 0 && errno == EINTR) continue;
+        if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            struct pollfd pfd = {fd, POLLOUT, 0};
+            if (poll(&pfd, 1, 200) <= 0) return -1;
+            continue;
+        }
+        return -1;
+    }
+    return 0;
+}
+
+int ce_ipc_send_frame(int fd, const uint8_t *d, uint32_t len) {
+    if (fd < 0 || !len || len > CE_IPC_MAX_FRAME) return -1;
+    uint8_t hdr[4] = {(uint8_t)(len >> 24), (uint8_t)(len >> 16), (uint8_t)(len >> 8), (uint8_t)len};
+    struct iovec iov[2] = {{hdr, 4}, {(void *)d, len}};
+    struct msghdr msg = {0};
+    msg.msg_iov = iov;
+    msg.msg_iovlen = 2;
+    ssize_t w = sendmsg(fd, &msg, MSG_NOSIGNAL);
+    if (w == (ssize_t)(4 + len)) return 0;
+    if (w < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK) return -1;
+    size_t off = w > 0 ? (size_t)w : 0;
+    if (off < 4) {
+        if (write_all(fd, hdr + off, 4 - off) != 0) return -1;
+        return write_all(fd, d, len);
+    }
+    return write_all(fd, d + (off - 4), len - (off - 4));
+}
+
+int ce_ipc_recv_frames(int fd, ce_ipc_rx *rx, void (*cb)(void *u, const uint8_t *m, size_t len), void *u) {
+    for (;;) {
+        if (rx->cap - rx->len < 8192) {
+            size_t nc = rx->cap ? rx->cap * 2 : 16384;
+            if (nc > CE_IPC_MAX_FRAME + 4096) nc = CE_IPC_MAX_FRAME + 4096;
+            if (nc > rx->cap) {
+                uint8_t *np = realloc(rx->buf, nc);
+                if (!np) return -1;
+                rx->buf = np; rx->cap = nc;
+            }
+        }
+        ssize_t r = recv(fd, rx->buf + rx->len, rx->cap - rx->len, MSG_DONTWAIT);
+        if (r == 0) return -1;
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+            return -1;
+        }
+        rx->len += (size_t)r;
+        size_t at = 0;
+        while (rx->len - at >= 4) {
+            const uint8_t *h = rx->buf + at;
+            uint32_t flen = (uint32_t)h[0] << 24 | (uint32_t)h[1] << 16 | (uint32_t)h[2] << 8 | h[3];
+            if (!flen || flen > CE_IPC_MAX_FRAME) return -1;
+            if (rx->len - at < 4u + flen) break;
+            if (cb) cb(u, rx->buf + at + 4, flen);
+            at += 4u + flen;
+        }
+        if (at) {
+            rx->len -= at;
+            if (rx->len) memmove(rx->buf, rx->buf + at, rx->len);
+        }
+    }
+    return 0;
+}
+
+void ce_ipc_rx_free(ce_ipc_rx *rx) {
+    free(rx->buf);
+    rx->buf = NULL; rx->cap = rx->len = 0;
 }

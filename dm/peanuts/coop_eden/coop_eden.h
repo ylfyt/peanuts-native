@@ -81,7 +81,7 @@ enum {
     CE_ID_NAME_COLLISION, CE_ID_IP_COLLISION, CE_ID_VERSION_MISMATCH, CE_ID_WRONG_PASSWORD, CE_ID_CLOSE_ROOM, CE_ID_ROOM_IS_FULL, CE_ID_STATUS_MESSAGE,
     CE_ID_HOST_KICKED, CE_ID_HOST_BANNED, CE_ID_JOIN_SUCCESS_AS_MOD = 24
 };
-enum { CE_STATUS_MEMBER_JOIN = 1, CE_STATUS_MEMBER_LEAVE };
+enum { CE_STATUS_MEMBER_JOIN = 1, CE_STATUS_MEMBER_LEAVE, CE_STATUS_MEMBER_KICKED, CE_STATUS_MEMBER_BANNED };
 enum { CE_LDNP_SCAN, CE_LDNP_SCAN_RESP, CE_LDNP_CONNECT, CE_LDNP_SYNC_NETWORK, CE_LDNP_DISCONNECT, CE_LDNP_DESTROY_NETWORK };
 enum { CE_EDEN_PROTO_UNSPECIFIED = 0, CE_EDEN_PROTO_UDP = 4 };
 enum { CE_EDEN_DOMAIN_INET = 1 };
@@ -102,6 +102,19 @@ uint64_t ce_cr_u64(ce_r *r);
 void ce_cr_raw(ce_r *r, void *d, size_t n);
 void ce_cr_str(ce_r *r, char *out, size_t cap);
 const uint8_t *ce_cr_vec(ce_r *r, uint32_t *len);
+
+int ce_valid_unicast_ipv4(uint32_t net_ip);
+int ce_valid_nick(const char *s);
+int ce_valid_host_chars(const char *s);
+
+#define CE_IPC_MAX_FRAME (1024u * 1024u)
+typedef struct { uint8_t *buf; size_t cap, len; } ce_ipc_rx;
+int ce_ipc_listen(const char *abs_name);
+int ce_ipc_accept(int listen_fd);
+int ce_ipc_connect(const char *abs_name);
+int ce_ipc_send_frame(int fd, const uint8_t *d, uint32_t len);
+int ce_ipc_recv_frames(int fd, ce_ipc_rx *rx, void (*cb)(void *u, const uint8_t *m, size_t len), void *u);
+void ce_ipc_rx_free(ce_ipc_rx *rx);
 
 typedef struct { uint8_t lfam, lip[4]; uint16_t lport; uint8_t rfam, rip[4]; uint16_t rport; uint8_t proto, bcast; const uint8_t *data; uint32_t len; } ce_proxy;
 typedef struct { uint8_t type, lip[4], rip[4], bcast; const uint8_t *data; uint32_t len; } ce_ldnp;
@@ -141,7 +154,7 @@ struct coop_eden_node {
     coop_eden_hooks h;
     pthread_mutex_t mu;
     int fire;
-    int hosting; char server[256]; uint16_t port; char nick[24]; char pass[64]; char room_name[64]; int slots;
+    int hosting; char server[256]; char ipc[108]; uint16_t port; char nick[24]; char pass[64]; char room_name[64]; int slots;
     char game_name[128]; uint64_t title_id; char game_version[32];
     atomic_int room; uint8_t fake_ip[4]; uint8_t members[CE_ROOM_MAX][4]; int nmembers; char error[128];
     ce_ldn ldn;

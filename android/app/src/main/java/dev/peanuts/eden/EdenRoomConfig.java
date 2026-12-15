@@ -158,11 +158,6 @@ public final class EdenRoomConfig {
         return new EdenRoomConfig(en, h, p, user, pass);
     }
 
-    public String summary() {
-        if (!active()) return "Off";
-        return host + ":" + port;
-    }
-
     public List<String> envLines(String dmUid) {
         if (!active()) return Collections.emptyList();
         List<String> out = new ArrayList<>();
