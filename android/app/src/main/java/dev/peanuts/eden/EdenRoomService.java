@@ -32,6 +32,7 @@ public final class EdenRoomService extends Service {
     static final String EXTRA_PORT = "port";
     static final String EXTRA_NICK = "nick";
     static final String EXTRA_PASS = "pass";
+    static final String EXTRA_PUBLIC = "is_public";
 
     // Messenger IPC between :game (GameActivity) and this service (main process)
     public static final int MSG_REGISTER = 1;
@@ -60,6 +61,7 @@ public final class EdenRoomService extends Service {
     private String activeHost = "";
     private int activePort;
     private String activePass = "";
+    private boolean activePublic;
     private boolean recentWritten;
     private String recentRoomName = "";
 
@@ -118,17 +120,20 @@ public final class EdenRoomService extends Service {
         LISTENERS.remove(l);
     }
 
-    public static void connect(Context c, String host, int port, String nick, String pass) {
+    public static boolean connect(Context c, String host, int port, String nick, String pass, boolean isPublic) {
         Intent i = new Intent(c, EdenRoomService.class)
                 .setAction(ACTION_CONNECT)
                 .putExtra(EXTRA_HOST, host)
                 .putExtra(EXTRA_PORT, port)
                 .putExtra(EXTRA_NICK, nick)
-                .putExtra(EXTRA_PASS, pass);
+                .putExtra(EXTRA_PASS, pass)
+                .putExtra(EXTRA_PUBLIC, isPublic);
         try {
             c.startService(i);
+            return true;
         } catch (RuntimeException e) {
             Log.w(TAG, "cannot start EdenRoomService: " + e);
+            return false;
         }
     }
 
@@ -164,6 +169,7 @@ public final class EdenRoomService extends Service {
         activeHost = "";
         activePort = 0;
         activePass = "";
+        activePublic = false;
         recentWritten = false;
         recentRoomName = "";
         EdenRoom.setLiveIpc(this, null);
@@ -185,7 +191,7 @@ public final class EdenRoomService extends Service {
             if (!recentWritten || (!rn.isEmpty() && !rn.equals(recentRoomName))) {
                 recentWritten = true;
                 recentRoomName = rn;
-                EdenRoom.recordRecent(this, activeHost, activePort, rn, activePass);
+                EdenRoom.recordRecent(this, activeHost, activePort, rn, activePass, activePublic);
             }
         }
         if (next.isSessionOpen()) {
@@ -242,6 +248,7 @@ public final class EdenRoomService extends Service {
             activeHost = host != null ? host : "";
             activePort = port;
             activePass = pass != null ? pass : "";
+            activePublic = i.getBooleanExtra(EXTRA_PUBLIC, false);
             recentWritten = false;
             recentRoomName = "";
             String ipc = EdenRoom.ipcSocketName(this);

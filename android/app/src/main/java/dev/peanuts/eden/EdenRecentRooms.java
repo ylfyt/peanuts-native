@@ -19,13 +19,15 @@ public final class EdenRecentRooms {
         public final String roomName;
         public final String password;
         public final long lastJoinedMs;
+        public final boolean isPublic;
 
-        public Entry(String host, int port, String roomName, String password, long lastJoinedMs) {
+        public Entry(String host, int port, String roomName, String password, long lastJoinedMs, boolean isPublic) {
             this.host = EdenRoomConfig.cleanHost(host);
             this.port = port >= 1 && port <= 65535 ? port : EdenRoomConfig.DEFAULT_PORT;
             this.roomName = cleanName(roomName);
             this.password = password == null ? "" : password;
             this.lastJoinedMs = Math.max(0L, lastJoinedMs);
+            this.isPublic = isPublic;
         }
 
         public String key() {
@@ -45,8 +47,7 @@ public final class EdenRecentRooms {
 
     static String cleanName(String raw) {
         if (raw == null) return "";
-        String s = raw.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ').trim();
-        return s;
+        return raw.replace('\r', ' ').replace('\n', ' ').replace('\t', ' ').trim();
     }
 
     private static String escapeField(String s) {
@@ -86,7 +87,8 @@ public final class EdenRecentRooms {
         return sb.toString();
     }
 
-    public static List<Entry> record(List<Entry> current, String host, int port, String roomName, String password, long nowMs) {
+    public static List<Entry> record(
+            List<Entry> current, String host, int port, String roomName, String password, long nowMs, boolean isPublic) {
         String h = EdenRoomConfig.cleanHost(host);
         if (EdenRoomConfig.hostError(h) != null || port < 1 || port > 65535) {
             return current != null ? current : Collections.emptyList();
@@ -105,7 +107,7 @@ public final class EdenRecentRooms {
             }
         }
         String finalName = !cleanedName.isEmpty() ? cleanedName : prevName;
-        next.add(0, new Entry(h, port, finalName, password, nowMs));
+        next.add(0, new Entry(h, port, finalName, password, nowMs, isPublic));
         if (next.size() > MAX_RECENT) {
             next = new ArrayList<>(next.subList(0, MAX_RECENT));
         }
@@ -132,7 +134,8 @@ public final class EdenRecentRooms {
                         .append(e.port).append('\t')
                         .append(escapeField(e.roomName)).append('\t')
                         .append(escapeField(e.password)).append('\t')
-                        .append(e.lastJoinedMs).append('\n');
+                        .append(e.lastJoinedMs).append('\t')
+                        .append(e.isPublic ? '1' : '0').append('\n');
             }
         }
         return sb.toString();
@@ -155,7 +158,8 @@ public final class EdenRecentRooms {
             String pass = unescapeField(f[3]);
             long ts = 0L;
             try { ts = Long.parseLong(f[4].trim()); } catch (NumberFormatException ignored) {}
-            out.add(new Entry(h, p, name, pass, ts));
+            boolean pub = f.length >= 6 && "1".equals(f[5].trim());
+            out.add(new Entry(h, p, name, pass, ts, pub));
             if (out.size() >= MAX_RECENT) break;
         }
         return Collections.unmodifiableList(out);

@@ -79,12 +79,22 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     private boolean publicOpenOnly;
     private boolean publicNotFullOnly;
     private boolean publicLoading;
+    private boolean publicLoaded;
+    private boolean returnToPublicOnLeave;
     private String publicError;
     private int publicFetchGen;
     private List<EdenPublicRoom> publicRooms = Collections.emptyList();
     private List<EdenPublicRoom> filteredPublicRooms = Collections.emptyList();
 
-    // Connecting popup (stays on Connect or Public Rooms until CONNECTED or FAILED)
+    // Unified Public room confirm modal (with inline Connect loading + error)
+    private AlertDialog publicConfirmDialog;
+    private EditText publicModalUserIn, publicModalPassIn;
+    private TextView publicModalErrorBox, publicModalLoadingText;
+    private View publicModalLoadingRow;
+    private Button publicModalConnectBtn;
+    private boolean publicModalConnecting;
+
+    // Connecting popup for Direct Connect and 1-tap Recent rooms (and backgrounded resume fallback)
     private AlertDialog connectingDialog;
     private TextView connectingMsg;
     private String connectingLabel = "";
@@ -141,12 +151,14 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     }
 
     @Override protected void onStop() {
+        dismissPublicConfirmDialog();
         dismissConnectingDialog();
         EdenRoomService.removeListener(this);
         super.onStop();
     }
 
     @Override protected void onDestroy() {
+        dismissPublicConfirmDialog();
         dismissConnectingDialog();
         publicFetchGen++;
         httpExec.shutdownNow();
@@ -548,38 +560,33 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         if (pwErr != null) { passIn.setError(pwErr); passIn.requestFocus(); return; }
 
         EdenRoomConfig form = new EdenRoomConfig(false, h, EdenRoomConfig.parsePort(pRaw), u, pw);
+        returnToPublicOnLeave = false;
         connectingLabel = form.host + ":" + form.port;
         EdenRoom.save(this, form);
-        EdenRoomService.connect(this, form.host, form.port, form.username, form.password);
+        EdenRoomService.connect(this, form.host, form.port, form.username, form.password, false);
     }
 
-    private void connectFromEntry(String host, int port, String password, String label) {
+    private void connectFromRecent(EdenRecentRooms.Entry e) {
+        EdenRoomService.clearFailure();
         String u = userIn.getText().toString();
         String uErr = EdenRoomConfig.usernameError(u);
         if (uErr != null) {
-            setPublicBrowse(false);
             userIn.setError(uErr);
             userIn.requestFocus();
             return;
         }
-        String pwErr = EdenRoomConfig.passwordError(password);
+        String pwErr = EdenRoomConfig.passwordError(e.password);
         if (pwErr != null) {
             Toasts.makeText(this, pwErr, Toast.LENGTH_SHORT).show();
             return;
         }
-        EdenRoomConfig form = new EdenRoomConfig(false, host, port, u, password);
-        hostIn.setText(form.host);
-        hostIn.setError(null);
-        portIn.setText(String.valueOf(form.port));
-        portIn.setError(null);
-        passIn.setText(form.password);
-        passIn.setError(null);
-        connectingLabel = label != null && !label.isEmpty() ? label : (form.host + ":" + form.port);
-        EdenRoom.save(this, form);
-        EdenRoomService.connect(this, form.host, form.port, form.username, form.password);
+        returnToPublicOnLeave = false;
+        connectingLabel = e.displayName();
+        EdenRoomService.connect(this, e.host, e.port, u.trim(), e.password, e.isPublic);
     }
 
     private void fillFormFromRecent(EdenRecentRooms.Entry e) {
+        EdenRoomService.clearFailure();
         hostIn.setText(e.host);
         hostIn.setError(null);
         portIn.setText(String.valueOf(e.port));
@@ -594,11 +601,16 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     private void openPublicBrowse() {
         EdenRoomService.clearFailure();
         setPublicBrowse(true);
-        fetchPublicRooms();
+        if ((!publicLoaded || publicError != null) && !publicLoading) {
+            fetchPublicRooms();
+        }
     }
 
     private void setPublicBrowse(boolean show) {
-        if (!show) EdenRoomService.clearFailure();
+        if (!show) {
+            EdenRoomService.clearFailure();
+            returnToPublicOnLeave = false;
+        }
         browsingPublic = show;
         applyDisconnectedModeUi(EdenRoomService.current());
     }
@@ -667,6 +679,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
                     publicError = fErr;
                 } else {
                     publicError = null;
+                    publicLoaded = true;
                     publicRooms = res != null ? res : Collections.emptyList();
                 }
                 renderPublicRooms();
@@ -807,59 +820,175 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     }
 
     private void onPublicRoomClicked(EdenPublicRoom r) {
+        if (isFinishing() || isDestroyed()) return;
+        dismissPublicConfirmDialog();
         EdenRoomService.clearFailure();
-        String uErr = EdenRoomConfig.usernameError(userIn.getText().toString());
-        if (uErr != null) {
-            setPublicBrowse(false);
-            userIn.setError(uErr);
-            userIn.requestFocus();
-            return;
-        }
-        if (!r.hasPassword) {
-            connectFromEntry(r.address, r.port, "", r.name);
-            return;
-        }
-        openPasswordPrompt(r);
-    }
+        applyDisconnectedModeUi(EdenRoomService.current());
 
-    private void openPasswordPrompt(EdenPublicRoom r) {
         Sheet.Body body = new Sheet.Body(this);
-        body.text(r.name);
-        EditText in = makeField("Room password",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        in.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        body.group(in);
+        body.text(PUi.joined(r.subtitleDisplay(), r.countLabel(), r.address + ":" + r.port));
+
+        publicModalErrorBox = makeErrorBanner();
+        body.add(publicModalErrorBox, Sheet.LABEL);
+
+        body.add(Sheet.heading(this, "Username"), Sheet.GROUP);
+        publicModalUserIn = makeField("4-20 chars (blank = auto)",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        publicModalUserIn.setText(userIn.getText().toString().trim());
+        body.under(publicModalUserIn);
+
+        if (r.hasPassword) {
+            body.add(Sheet.heading(this, "Password"), Sheet.GROUP);
+            publicModalPassIn = makeField("Room password",
+                    InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            publicModalPassIn.setImeOptions(EditorInfo.IME_ACTION_DONE);
+            body.under(publicModalPassIn);
+        } else {
+            publicModalPassIn = null;
+        }
+
+        LinearLayout loadRow = PUi.row(this);
+        ProgressBar pb = new ProgressBar(this);
+        LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(PUi.dp(this, 20), PUi.dp(this, 20));
+        pblp.rightMargin = PUi.dp(this, 10);
+        loadRow.addView(pb, pblp);
+        publicModalLoadingText = PUi.small(this, "Connecting…");
+        loadRow.addView(publicModalLoadingText, PUi.weight());
+        loadRow.setVisibility(View.GONE);
+        publicModalLoadingRow = loadRow;
+        body.add(loadRow, Sheet.GROUP);
 
         AlertDialog d = new Sheet(this)
-                .setTitle("Enter room password")
+                .setTitle(r.name)
                 .setView(body)
                 .setPositiveButton("Connect", null)
                 .setNegativeButton("Cancel", null)
+                .setCancelable(true)
                 .create();
-        Runnable submit = () -> {
-            String pw = in.getText().toString();
-            String pwErr = EdenRoomConfig.passwordError(pw);
-            if (pwErr != null) { in.setError(pwErr); in.requestFocus(); return; }
-            d.dismiss();
-            connectFromEntry(r.address, r.port, pw, r.name);
-        };
-        in.setOnEditorActionListener((v, act, ev) -> {
-            if (act != EditorInfo.IME_ACTION_DONE && act != EditorInfo.IME_ACTION_GO && act != EditorInfo.IME_ACTION_SEND) {
-                return false;
+        d.setCanceledOnTouchOutside(false);
+
+        Runnable cancelAction = () -> {
+            boolean wasConnecting = publicModalConnecting;
+            boolean wasFailed = EdenRoomService.current().state == EdenLobbyState.FAILED;
+            dismissPublicConfirmDialog();
+            if (wasConnecting) {
+                returnToPublicOnLeave = false;
+                EdenRoomService.disconnect(this);
+            } else if (wasFailed) {
+                EdenRoomService.clearFailure();
             }
-            submit.run();
-            return true;
-        });
+        };
+        d.setOnCancelListener(x -> cancelAction.run());
+
+        Runnable submit = () -> {
+            if (publicModalConnecting) return;
+            String u = publicModalUserIn.getText().toString();
+            String uErr = EdenRoomConfig.usernameError(u);
+            if (uErr != null) {
+                publicModalUserIn.setError(uErr);
+                publicModalUserIn.requestFocus();
+                return;
+            }
+            String pw = publicModalPassIn != null ? publicModalPassIn.getText().toString() : "";
+            if (publicModalPassIn != null) {
+                String pwErr = EdenRoomConfig.passwordError(pw);
+                if (pwErr != null) {
+                    publicModalPassIn.setError(pwErr);
+                    publicModalPassIn.requestFocus();
+                    return;
+                }
+            }
+            String cleanUser = u.trim();
+            if (!cleanUser.equals(userIn.getText().toString().trim())) {
+                userIn.setText(cleanUser);
+            }
+            EdenRoomConfig prev = EdenRoom.read(this);
+            if (!cleanUser.equals(prev.username)) {
+                EdenRoom.save(this, new EdenRoomConfig(prev.enabled, prev.host, prev.port, cleanUser, prev.password));
+            }
+            returnToPublicOnLeave = true;
+            connectingLabel = r.name;
+            setPublicModalBusy(true, "Connecting to " + r.name + "…");
+            if (!EdenRoomService.connect(this, r.address, r.port, cleanUser, pw, true)) {
+                returnToPublicOnLeave = false;
+                connectingLabel = "";
+                setPublicModalBusy(false, null);
+                if (publicModalErrorBox != null) {
+                    publicModalErrorBox.setText("Could not start room service.");
+                    publicModalErrorBox.setVisibility(View.VISIBLE);
+                }
+            }
+        };
+
         Window w = d.getWindow();
-        if (w != null) w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        if (publicModalPassIn != null) {
+            publicModalPassIn.setOnEditorActionListener((v, act, ev) -> {
+                if (act != EditorInfo.IME_ACTION_DONE && act != EditorInfo.IME_ACTION_GO && act != EditorInfo.IME_ACTION_SEND) {
+                    return false;
+                }
+                submit.run();
+                return true;
+            });
+            if (w != null) w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        } else {
+            body.setFocusableInTouchMode(true);
+            if (w != null) w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        }
+
         d.setOnShowListener(x -> {
-            Button pos = d.getButton(AlertDialog.BUTTON_POSITIVE);
-            if (pos != null) pos.setOnClickListener(v -> submit.run());
-            in.requestFocus();
+            publicModalConnectBtn = d.getButton(AlertDialog.BUTTON_POSITIVE);
+            if (publicModalConnectBtn != null) publicModalConnectBtn.setOnClickListener(v -> submit.run());
+            Button neg = d.getButton(AlertDialog.BUTTON_NEGATIVE);
+            if (neg != null) neg.setOnClickListener(v -> cancelAction.run());
             InputMethodManager im = getSystemService(InputMethodManager.class);
-            if (im != null) in.post(() -> im.showSoftInput(in, 0));
+            if (publicModalPassIn != null) {
+                publicModalPassIn.requestFocus();
+                if (im != null) publicModalPassIn.post(() -> im.showSoftInput(publicModalPassIn, 0));
+            } else {
+                body.requestFocus();
+                if (publicModalUserIn != null) publicModalUserIn.clearFocus();
+                if (im != null && publicSearchIn != null) {
+                    im.hideSoftInputFromWindow(publicSearchIn.getWindowToken(), 0);
+                }
+            }
         });
+        publicConfirmDialog = d;
+        publicModalConnecting = false;
         d.show();
+    }
+
+    private void setPublicModalBusy(boolean busy, String statusMsg) {
+        publicModalConnecting = busy;
+        if (publicModalUserIn != null) publicModalUserIn.setEnabled(!busy);
+        if (publicModalPassIn != null) publicModalPassIn.setEnabled(!busy);
+        if (publicModalConnectBtn != null) {
+            publicModalConnectBtn.setEnabled(!busy);
+            publicModalConnectBtn.setText(busy ? "Connecting…" : "Connect");
+        }
+        if (publicModalLoadingRow != null) {
+            publicModalLoadingRow.setVisibility(busy ? View.VISIBLE : View.GONE);
+        }
+        if (publicModalLoadingText != null && statusMsg != null) {
+            publicModalLoadingText.setText(statusMsg);
+        }
+        if (busy && publicModalErrorBox != null) {
+            publicModalErrorBox.setVisibility(View.GONE);
+        }
+    }
+
+    private void dismissPublicConfirmDialog() {
+        if (publicConfirmDialog != null) {
+            publicConfirmDialog.setOnCancelListener(null);
+            if (publicConfirmDialog.isShowing()) publicConfirmDialog.dismiss();
+            publicConfirmDialog = null;
+        }
+        publicModalUserIn = null;
+        publicModalPassIn = null;
+        publicModalErrorBox = null;
+        publicModalLoadingText = null;
+        publicModalLoadingRow = null;
+        publicModalConnectBtn = null;
+        publicModalConnecting = false;
     }
 
     private void openUrlSheet() {
@@ -877,6 +1006,8 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
                 .setPositiveButton("Save", null)
                 .setNeutralButton("Reset default", (x, w) -> {
                     EdenRoom.saveLobbyUrl(this, EdenPublicRoom.DEFAULT_API_URL);
+                    publicLoaded = false;
+                    publicRooms = Collections.emptyList();
                     fetchPublicRooms();
                 })
                 .setNegativeButton("Cancel", null)
@@ -890,6 +1021,8 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
                     if (err != null) { in.setError(err); in.requestFocus(); return; }
                     EdenRoom.saveLobbyUrl(this, raw);
                     d.dismiss();
+                    publicLoaded = false;
+                    publicRooms = Collections.emptyList();
                     fetchPublicRooms();
                 });
             }
@@ -918,7 +1051,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             info.setOrientation(LinearLayout.VERTICAL);
             info.setClickable(true);
             info.setFocusable(true);
-            info.setOnClickListener(v -> connectFromEntry(e.host, e.port, e.password, e.displayName()));
+            info.setOnClickListener(v -> connectFromRecent(e));
 
             TextView title = PUi.text(this, e.displayName(), 14, R.color.bn_text, 700);
             title.setSingleLine(true);
@@ -931,6 +1064,16 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             PUi.add(info, sub, 2);
 
             row.addView(info, PUi.weight());
+
+            if (e.isPublic) {
+                TextView pub = PUi.chip(this, "Public");
+                pub.setBackground(PUi.round(PUi.col(this, R.color.bn_card), PUi.dp(this, 999), PUi.col(this, R.color.bn_card_stroke), PUi.dp(this, 1)));
+                pub.setTextColor(PUi.col(this, R.color.bn_accent));
+                pub.setPadding(PUi.dp(this, 8), PUi.dp(this, 3), PUi.dp(this, 8), PUi.dp(this, 3));
+                LinearLayout.LayoutParams plp = PUi.wrap();
+                plp.leftMargin = PUi.dp(this, 6);
+                row.addView(pub, plp);
+            }
 
             if (!e.password.isEmpty()) {
                 LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(PUi.dp(this, 16), PUi.dp(this, 16));
@@ -979,9 +1122,10 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         setHeaderTitle(browsingPublic ? "Public rooms" : "Eden Room");
 
         String err = s != null ? s.error : "";
+        boolean modalOpen = publicConfirmDialog != null && publicConfirmDialog.isShowing();
         if (browsingPublic) {
             connectErrorBox.setVisibility(View.GONE);
-            if (!err.isEmpty()) {
+            if (!modalOpen && !err.isEmpty()) {
                 publicConnectErrorBox.setText(err);
                 publicConnectErrorBox.setVisibility(View.VISIBLE);
             } else {
@@ -1007,19 +1151,40 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
 
         if (!inLobby) {
             if (leftLobby) {
-                browsingPublic = false;
+                browsingPublic = returnToPublicOnLeave && s.state == EdenLobbyState.OFF;
+                returnToPublicOnLeave = false;
                 refreshRecents();
+                if (browsingPublic && !publicLoaded && !publicLoading) {
+                    fetchPublicRooms();
+                }
             }
             applyDisconnectedModeUi(s);
+            boolean modalOpen = publicConfirmDialog != null && publicConfirmDialog.isShowing();
             if (s.state == EdenLobbyState.CONNECTING) {
-                showConnectingDialog(s);
+                if (modalOpen) {
+                    dismissConnectingDialog();
+                    String target = !connectingLabel.isEmpty() ? connectingLabel
+                            : (s.address != null && !s.address.isEmpty() ? s.address : "room");
+                    setPublicModalBusy(true, "Connecting to " + target + "…");
+                } else {
+                    showConnectingDialog(s);
+                }
             } else {
                 dismissConnectingDialog();
                 connectingLabel = "";
+                if (modalOpen) {
+                    setPublicModalBusy(false, null);
+                    if (s.state == EdenLobbyState.FAILED && publicModalErrorBox != null) {
+                        String err = s.error != null && !s.error.isEmpty() ? s.error : "Could not join room.";
+                        publicModalErrorBox.setText(err);
+                        publicModalErrorBox.setVisibility(View.VISIBLE);
+                    }
+                }
             }
             return;
         }
 
+        dismissPublicConfirmDialog();
         dismissConnectingDialog();
         connectingLabel = "";
         browsingPublic = false;

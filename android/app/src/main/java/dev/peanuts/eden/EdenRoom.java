@@ -73,9 +73,9 @@ public final class EdenRoom {
         }
     }
 
-    static void recordRecent(Context c, String host, int port, String roomName, String password) {
+    static void recordRecent(Context c, String host, int port, String roomName, String password, boolean isPublic) {
         List<EdenRecentRooms.Entry> updated = EdenRecentRooms.record(
-                readRecents(c), host, port, roomName, password, System.currentTimeMillis());
+                readRecents(c), host, port, roomName, password, System.currentTimeMillis(), isPublic);
         writeAtomic(new File(c.getFilesDir(), RECENTS_REL), EdenRecentRooms.serialize(updated));
     }
 
