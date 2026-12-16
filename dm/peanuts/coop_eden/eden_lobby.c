@@ -448,7 +448,7 @@ static void *lobby_main(void *arg) {
                 enet_packet_destroy(ev.packet);
             } else if (ev.type == ENET_EVENT_TYPE_DISCONNECT) {
                 t.peer = NULL;
-                drop_session(l, &t, "Disconnected from room — reconnecting...");
+                drop_session(l, &t, "Disconnected from room, reconnecting...");
             }
             if (t.fatal || atomic_load(&l->stop)) break;
             got = enet_host_check_events(t.client, &ev);

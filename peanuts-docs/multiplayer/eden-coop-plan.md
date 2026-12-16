@@ -147,6 +147,11 @@ Goal: Match Eden's lobby workflow — connect to an Eden room directly from the 
 
 ---
 
+### Phase 5.1 (TBD): In-Game SidePanel Player List & Chat
+- Show live Eden Room **Players list** and/or **Chat** inside the in-game `SidePanel` (quick menu) during gameplay, synced over the existing `EdenRoomService` `Messenger` connection (`TBD` — layout, controller focus/input, and chat sending from in-game).
+
+---
+
 ### Phase 6 (Deferred): Host Eden Room
 - Add in-app **Host Room** tab/mode backed by `EdenRoomService` + `eden_server.c` (room name, max slots, port, optional password, host kick/ban controls).
 
@@ -172,6 +177,7 @@ Goal: Match Eden's lobby workflow — connect to an Eden room directly from the 
 2. **Scope & Phasing:**
    - **v1 (Phases 1–4 — Done):** Minimal Join-only flow with global 4-field modal (`files/eden/room.txt`) and direct ENet in `:game`.
    - **Phase 5 (Done):** In-app `EdenRoomService` (`stopWithTask="true"`, no notification) + `AF_UNIX` bridge (`DM_EDEN_ROOM=ipc:<socket>`), full-screen `EdenLobbyActivity` replacing v1 modal (compact header badge `2/8`, virtual IP hidden), built-in Overlay `"Room"` item (`IconSpan.ROOM` in Pill/Table/Classic), and Peanuts Local UI controls kept visible-but-disabled while connected.
+   - **Phase 5.1 (TBD):** In-game `SidePanel` player list / chat while playing in an Eden Room.
    - **Phase 6 (Deferred):** Host Eden Room UI & server in `EdenRoomService`.
 3. **In-Game Status (Phase 5):** Integrated into Peanuts' built-in Overlay (`Room`, using `IconSpan.ROOM` in Pill mode); in-game chat UI stays out of scope for Phase 5.
 4. **Test APK Configuration:** Side-by-side custom app ID (`-PnxGenericHost=true -PnxAppId=custom -PnxLabel="Peanuts Eden"`).
