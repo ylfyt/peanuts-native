@@ -57,6 +57,11 @@ public final class EdenRoomService extends Service {
     private boolean destroyed;
     private boolean pendingConnect;
     private int opGen;
+    private String activeHost = "";
+    private int activePort;
+    private String activePass = "";
+    private boolean recentWritten;
+    private String recentRoomName = "";
 
     private final Messenger serviceMessenger = new Messenger(new Handler(Looper.getMainLooper()) {
         @Override public void handleMessage(Message msg) {
@@ -156,6 +161,11 @@ public final class EdenRoomService extends Service {
     private void stopAll() {
         opGen++;
         pendingConnect = false;
+        activeHost = "";
+        activePort = 0;
+        activePass = "";
+        recentWritten = false;
+        recentRoomName = "";
         EdenRoom.setLiveIpc(this, null);
         currentRaw = "";
         currentState = EdenLobbyState.off();
@@ -170,6 +180,14 @@ public final class EdenRoomService extends Service {
         EdenLobbyState next = inited ? EdenLobbyState.parse(raw) : EdenLobbyState.off();
         currentRaw = raw;
         currentState = next;
+        if (next.state == EdenLobbyState.CONNECTED && !activeHost.isEmpty()) {
+            String rn = next.roomName != null ? next.roomName.trim() : "";
+            if (!recentWritten || (!rn.isEmpty() && !rn.equals(recentRoomName))) {
+                recentWritten = true;
+                recentRoomName = rn;
+                EdenRoom.recordRecent(this, activeHost, activePort, rn, activePass);
+            }
+        }
         if (next.isSessionOpen()) {
             EdenRoom.setLiveIpc(this, EdenRoom.ipcSocketName(this));
         } else {
@@ -221,6 +239,11 @@ public final class EdenRoomService extends Service {
             int port = i.getIntExtra(EXTRA_PORT, EdenRoomConfig.DEFAULT_PORT);
             String nick = i.getStringExtra(EXTRA_NICK);
             String pass = i.getStringExtra(EXTRA_PASS);
+            activeHost = host != null ? host : "";
+            activePort = port;
+            activePass = pass != null ? pass : "";
+            recentWritten = false;
+            recentRoomName = "";
             String ipc = EdenRoom.ipcSocketName(this);
             currentRaw = "";
             currentState = new EdenLobbyState(EdenLobbyState.CONNECTING, 0, "", "", currentState.version + 1,

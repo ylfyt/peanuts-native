@@ -120,8 +120,12 @@ public final class Json {
         String n = s.substring(from, at[0]);
         try {
             if (n.indexOf('.') >= 0 || n.indexOf('e') >= 0 || n.indexOf('E') >= 0) return Double.parseDouble(n);
-            long x = Long.parseLong(n);
-            return x == (int) x ? (Object) (int) x : (Object) x;
+            try {
+                long x = Long.parseLong(n);
+                return x == (int) x ? (Object) (int) x : (Object) x;
+            } catch (NumberFormatException overflow) {
+                return Double.parseDouble(n);
+            }
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException("JSON: no value at " + from);
         }

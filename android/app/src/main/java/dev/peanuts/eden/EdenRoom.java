@@ -35,6 +35,8 @@ public final class EdenRoom {
 
     private static final String TAG = "peanuts-eden";
     private static final String FILE_REL = "eden/room.txt";
+    private static final String RECENTS_REL = "eden/recents.txt";
+    private static final String LOBBY_URL_REL = "eden/lobby_url.txt";
     private static final String UID_REL = "eden/uid.txt";
     private static final String LIVE_IPC_REL = "eden/ipc";
     private static final String ARMED_LOCAL_REL = "local/armed";
@@ -57,6 +59,49 @@ public final class EdenRoom {
 
     static boolean save(Context c, EdenRoomConfig cfg) {
         return writeAtomic(new File(c.getFilesDir(), FILE_REL), cfg.serialize());
+    }
+
+    public static List<EdenRecentRooms.Entry> readRecents(Context c) {
+        File f = new File(c.getFilesDir(), RECENTS_REL);
+        if (!f.isFile()) return Collections.emptyList();
+        try {
+            String text = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            return EdenRecentRooms.parse(text);
+        } catch (IOException e) {
+            Log.w(TAG, "recents read failed: " + e);
+            return Collections.emptyList();
+        }
+    }
+
+    static void recordRecent(Context c, String host, int port, String roomName, String password) {
+        List<EdenRecentRooms.Entry> updated = EdenRecentRooms.record(
+                readRecents(c), host, port, roomName, password, System.currentTimeMillis());
+        writeAtomic(new File(c.getFilesDir(), RECENTS_REL), EdenRecentRooms.serialize(updated));
+    }
+
+    static List<EdenRecentRooms.Entry> removeRecent(Context c, String host, int port) {
+        List<EdenRecentRooms.Entry> updated = EdenRecentRooms.remove(readRecents(c), host, port);
+        writeAtomic(new File(c.getFilesDir(), RECENTS_REL), EdenRecentRooms.serialize(updated));
+        return updated;
+    }
+
+    public static String readLobbyUrl(Context c) {
+        File f = new File(c.getFilesDir(), LOBBY_URL_REL);
+        if (!f.isFile()) return EdenPublicRoom.DEFAULT_API_URL;
+        try {
+            String raw = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8).trim();
+            return EdenPublicRoom.urlError(raw) == null
+                    ? EdenPublicRoom.normalizeApiUrl(raw)
+                    : EdenPublicRoom.DEFAULT_API_URL;
+        } catch (IOException e) {
+            return EdenPublicRoom.DEFAULT_API_URL;
+        }
+    }
+
+    static String saveLobbyUrl(Context c, String rawUrl) {
+        String norm = EdenPublicRoom.normalizeApiUrl(rawUrl);
+        writeAtomic(new File(c.getFilesDir(), LOBBY_URL_REL), norm + "\n");
+        return norm;
     }
 
     static void setLiveIpc(Context c, String socketName) {

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Peanuts Native contributors
 // JNI bridge for dev.peanuts.eden.EdenRoomService (libnxeden.so).
 #include "eden_lobby.h"
+#include "../peanuts_local.h"
 #include <jni.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -44,10 +45,14 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 
 static void clean_utf8(char *dst, size_t cap, const char *src) {
     if (!cap) return;
-    size_t j = 0;
-    for (size_t i = 0; src && src[i] && j + 1 < cap; i++) {
+    size_t i = 0, j = 0;
+    for (; src && src[i] && j + 1 < cap; i++) {
         uint8_t b = (uint8_t)src[i];
         dst[j++] = (b == '\t' || b == '\r' || b == '\n') ? ' ' : (char)b;
+    }
+    if (src && src[i] && ((uint8_t)src[i] & 0xC0) == 0x80) {
+        while (j > 0 && ((uint8_t)dst[j - 1] & 0xC0) == 0x80) j--;
+        if (j > 0 && (uint8_t)dst[j - 1] >= 0xC0) j--;
     }
     dst[j] = 0;
 }
@@ -149,7 +154,13 @@ JNIEXPORT jstring JNICALL Java_dev_peanuts_eden_EdenLobbyNative_snapshot(JNIEnv 
         if (w > 0 && (size_t)w < cap - (size_t)pos) pos += w;
     }
 
-    jstring js = (*env)->NewStringUTF(env, out);
+    size_t bytes = pos > 0 ? (size_t)pos : 0;
+    size_t ucap = bytes + 1;
+    jchar *u = malloc(ucap * sizeof *u);
+    if (!u) { free(out); free(s); return (*env)->NewStringUTF(env, "H\t0\t0\t\t\t0\t\t\n"); }
+    size_t ulen = pn_local_utf16(out, u, ucap);
+    jstring js = (*env)->NewString(env, u, (jsize)ulen);
+    free(u);
     free(out);
     free(s);
     return js;

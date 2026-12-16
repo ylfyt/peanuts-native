@@ -7,6 +7,7 @@
         <exclude domain="file" path="firmware" />
         <exclude domain="file" path="lsfg" />
         <exclude domain="file" path="nextendo" />
+        <exclude domain="file" path="eden" />
         <exclude domain="sharedpref" path="ondevice.xml" />
     </cloud-backup>
     <device-transfer>
@@ -14,6 +15,7 @@
         <exclude domain="file" path="firmware" />
         <exclude domain="file" path="lsfg" />
         <exclude domain="file" path="nextendo" />
+        <exclude domain="file" path="eden" />
         <exclude domain="sharedpref" path="ondevice.xml" />
     </device-transfer>
 </data-extraction-rules>
