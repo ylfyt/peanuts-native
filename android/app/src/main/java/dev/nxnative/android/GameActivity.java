@@ -1025,6 +1025,14 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         File files = getExternalFilesDir(null);
         try {
             Pack pack = Pack.read(packDir);
+            if (edenOverlay != null) {
+                try {
+                    long gv = Long.parseLong(pack.gameVersion(game));
+                    Profile prof = Profile.of(id);
+                    String d = prof == null ? null : prof.display(gv);
+                    if (d != null && !d.isEmpty()) edenOverlay.setGameVersion(d);
+                } catch (NumberFormatException ignored) {}
+            }
             String romfs = pack.romfsPath(game);   // a folder's RomFS folder, or <file>.nup:<selector>/romfs (NUP.md)
             if (romfs == null) throw new IOException(Nup.isNup(game) ? game.getName() + " has no " + pack.romfsSelector() + " with a RomFS" : "no RomFS in " + game);
             if (readinessHold(id, pack)) return;   // after the pack's own checks (a missing pack says so first), before the save is locked or anything is written (PEANUTS: pack build)

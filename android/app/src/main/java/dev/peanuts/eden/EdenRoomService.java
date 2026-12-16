@@ -36,6 +36,10 @@ public final class EdenRoomService extends Service {
     // Messenger IPC between :game (GameActivity) and this service (main process)
     public static final int MSG_REGISTER = 1;
     public static final int MSG_STATUS = 2;
+    public static final int MSG_WATCH = 3;
+    public static final int MSG_SET_GAME = 4;
+    public static final int MSG_SEND_CHAT = 5;
+    public static final int MSG_DISCONNECT = 6;
 
     public interface Listener {
         void onLobbyState(EdenLobbyState state);
@@ -45,8 +49,10 @@ public final class EdenRoomService extends Service {
     private static final Handler UI = new Handler(Looper.getMainLooper());
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private static volatile EdenLobbyState currentState = EdenLobbyState.off();
+    private static volatile String currentRaw = "";
 
     private final List<Messenger> gameClients = new ArrayList<>();
+    private final List<Messenger> watchedClients = new ArrayList<>();
     private boolean inited;
     private boolean destroyed;
     private boolean pendingConnect;
@@ -54,15 +60,40 @@ public final class EdenRoomService extends Service {
 
     private final Messenger serviceMessenger = new Messenger(new Handler(Looper.getMainLooper()) {
         @Override public void handleMessage(Message msg) {
-            if (msg.what == MSG_REGISTER) {
-                if (msg.replyTo != null && !gameClients.contains(msg.replyTo)) {
-                    gameClients.add(msg.replyTo);
-                }
-                Bundle b = msg.getData();
-                String gname = b != null ? b.getString("game_name", "") : "";
-                long tid = b != null ? b.getLong("title_id", 0L) : 0L;
-                if (inited) EdenLobbyNative.setGame(gname, tid);
-                pushToClient(msg.replyTo, currentState);
+            Bundle b = msg.getData();
+            switch (msg.what) {
+                case MSG_REGISTER:
+                    if (msg.replyTo != null && !gameClients.contains(msg.replyTo)) gameClients.add(msg.replyTo);
+                    if (inited && b != null) {
+                        EdenLobbyNative.setGame(b.getString("game_name", ""), b.getLong("title_id", 0L), b.getString("game_version", ""));
+                    }
+                    pushToClient(msg.replyTo, currentState, currentRaw, watchedClients.contains(msg.replyTo));
+                    break;
+                case MSG_WATCH:
+                    if (msg.replyTo == null) break;
+                    if (msg.arg1 != 0) {
+                        if (!watchedClients.contains(msg.replyTo)) watchedClients.add(msg.replyTo);
+                        pushToClient(msg.replyTo, currentState, currentRaw, true);
+                    } else {
+                        watchedClients.remove(msg.replyTo);
+                    }
+                    break;
+                case MSG_SET_GAME:
+                    if (inited && b != null) {
+                        EdenLobbyNative.setGame(b.getString("game_name", ""), b.getLong("title_id", 0L), b.getString("game_version", ""));
+                    }
+                    break;
+                case MSG_SEND_CHAT:
+                    if (inited && b != null) {
+                        String text = b.getString("text", "");
+                        if (!text.isEmpty()) sendChat(text);
+                    }
+                    break;
+                case MSG_DISCONNECT:
+                    stopAll();
+                    break;
+                default:
+                    break;
             }
         }
     });
@@ -126,15 +157,18 @@ public final class EdenRoomService extends Service {
         opGen++;
         pendingConnect = false;
         EdenRoom.setLiveIpc(this, null);
+        currentRaw = "";
         currentState = EdenLobbyState.off();
-        dispatchState(currentState);
+        dispatchState(currentState, currentRaw);
         if (inited) IO.execute(EdenLobbyNative::disconnect);
         stopSelf();
     }
 
     private void refreshState() {
         if (destroyed || pendingConnect) return;
-        EdenLobbyState next = inited ? EdenLobbyState.parse(EdenLobbyNative.snapshot()) : EdenLobbyState.off();
+        String raw = inited ? EdenLobbyNative.snapshot() : "";
+        EdenLobbyState next = inited ? EdenLobbyState.parse(raw) : EdenLobbyState.off();
+        currentRaw = raw;
         currentState = next;
         if (next.isSessionOpen()) {
             EdenRoom.setLiveIpc(this, EdenRoom.ipcSocketName(this));
@@ -144,21 +178,26 @@ public final class EdenRoomService extends Service {
                 stopSelf();
             }
         }
-        dispatchState(next);
+        dispatchState(next, raw);
     }
 
-    private void dispatchState(EdenLobbyState s) {
+    private void dispatchState(EdenLobbyState s, String raw) {
         for (Listener l : LISTENERS) l.onLobbyState(s);
         for (int i = gameClients.size() - 1; i >= 0; i--) {
-            if (!pushToClient(gameClients.get(i), s)) gameClients.remove(i);
+            Messenger c = gameClients.get(i);
+            if (!pushToClient(c, s, raw, watchedClients.contains(c))) {
+                gameClients.remove(i);
+                watchedClients.remove(c);
+            }
         }
     }
 
-    private static boolean pushToClient(Messenger client, EdenLobbyState s) {
+    private static boolean pushToClient(Messenger client, EdenLobbyState s, String raw, boolean includeSnapshot) {
         if (client == null) return false;
         Message m = Message.obtain(null, MSG_STATUS, s.state, s.slots);
         Bundle b = new Bundle();
         b.putString("room", s.roomHudText());
+        if (includeSnapshot) b.putString("snapshot", raw != null ? raw : "");
         m.setData(b);
         try {
             client.send(m);
@@ -183,10 +222,11 @@ public final class EdenRoomService extends Service {
             String nick = i.getStringExtra(EXTRA_NICK);
             String pass = i.getStringExtra(EXTRA_PASS);
             String ipc = EdenRoom.ipcSocketName(this);
+            currentRaw = "";
             currentState = new EdenLobbyState(EdenLobbyState.CONNECTING, 0, "", "", currentState.version + 1,
                     host + ":" + port, nick, "", Collections.emptyList(), Collections.emptyList());
             EdenRoom.setLiveIpc(this, ipc);
-            dispatchState(currentState);
+            dispatchState(currentState, currentRaw);
             IO.execute(() -> {
                 int r = EdenLobbyNative.connect(host, port, nick, pass, ipc);
                 UI.post(() -> {
@@ -206,7 +246,8 @@ public final class EdenRoomService extends Service {
 
     @Override public boolean onUnbind(Intent i) {
         gameClients.clear();
-        if (inited) EdenLobbyNative.setGame("", 0L);
+        watchedClients.clear();
+        if (inited) EdenLobbyNative.setGame("", 0L, "");
         return true;
     }
 

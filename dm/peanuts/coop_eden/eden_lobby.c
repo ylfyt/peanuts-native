@@ -31,6 +31,7 @@ struct eden_lobby {
     char ipc_name[108];
     char game_name[128];
     uint64_t title_id;
+    char game_version[32];
 
     uint8_t *last_room_pkt;
     size_t last_room_len;
@@ -70,6 +71,7 @@ static void push_chat_locked(eden_lobby *l, int is_sys, const char *sender, cons
     eden_lobby_chat *c = &s->chat[s->nchat++];
     c->id = s->version + 1;
     c->is_system = is_sys ? 1 : 0;
+    c->ts_sec = (int64_t)time(NULL);
     snprintf(c->sender, sizeof c->sender, "%s", sender ? sender : "");
     snprintf(c->text, sizeof c->text, "%s", text ? text : "");
 }
@@ -140,24 +142,25 @@ static void send_ipc_bootstrap(eden_lobby *l, lnet_t *t) {
     ipc_send_safe(t, jpkt, sizeof jpkt);
 }
 
-static void send_game_packet(ENetPeer *peer, const char *gname, uint64_t tid) {
+static void send_game_packet(ENetPeer *peer, const char *gname, uint64_t tid, const char *gver) {
     if (!peer) return;
     ce_w w = {0};
     ce_cw_u8(&w, CE_ID_SET_GAME_INFO);
     ce_cw_str(&w, gname ? gname : "");
     ce_cw_u64(&w, tid);
-    ce_cw_str(&w, "");
+    ce_cw_str(&w, gver ? gver : "");
     if (!w.bad) enet_peer_send(peer, 0, enet_packet_create(w.p, w.n, ENET_PACKET_FLAG_RELIABLE));
     free(w.p);
 }
 
 static void send_join(eden_lobby *l, lnet_t *t) {
-    char nick[24], pass[64], gname[128]; uint64_t tid;
+    char nick[24], pass[64], gname[128], gver[32]; uint64_t tid;
     pthread_mutex_lock(&l->mu);
     snprintf(nick, sizeof nick, "%s", l->snap.nick);
     snprintf(pass, sizeof pass, "%s", l->pass);
     snprintf(gname, sizeof gname, "%s", l->game_name);
     tid = l->title_id;
+    snprintf(gver, sizeof gver, "%s", l->game_version);
     pthread_mutex_unlock(&l->mu);
 
     ce_w w = {0};
@@ -166,7 +169,7 @@ static void send_join(eden_lobby *l, lnet_t *t) {
     ce_cw_u32(&w, CE_ROOM_VERSION); ce_cw_str(&w, pass); ce_cw_str(&w, "");
     if (!w.bad) enet_peer_send(t->peer, 0, enet_packet_create(w.p, w.n, ENET_PACKET_FLAG_RELIABLE));
     free(w.p);
-    send_game_packet(t->peer, gname, tid);
+    send_game_packet(t->peer, gname, tid, gver);
 }
 
 static void on_room_info(eden_lobby *l, lnet_t *t, const uint8_t *m, size_t len) {
@@ -200,6 +203,7 @@ static void on_room_info(eden_lobby *l, lnet_t *t, const uint8_t *m, size_t len)
             memcpy(dst->fake_ip, ip, 4);
             snprintf(dst->game_name, sizeof dst->game_name, "%s", gname);
             dst->game_id = gid;
+            snprintf(dst->game_version, sizeof dst->game_version, "%s", ver);
         }
     }
     if (r.bad) return;
@@ -460,10 +464,11 @@ static void *lobby_main(void *arg) {
             if (cur->kind == LMSG_GAME) {
                 pthread_mutex_lock(&l->mu);
                 int joined = l->snap.state == EDEN_LOBBY_CONNECTED;
-                char gn[128]; snprintf(gn, sizeof gn, "%s", l->game_name);
+                char gn[128], gv[32]; snprintf(gn, sizeof gn, "%s", l->game_name);
                 uint64_t tid = l->title_id;
+                snprintf(gv, sizeof gv, "%s", l->game_version);
                 pthread_mutex_unlock(&l->mu);
-                if (joined) send_game_packet(t.peer, gn, tid);
+                if (joined) send_game_packet(t.peer, gn, tid, gv);
             } else {
                 pthread_mutex_lock(&l->mu);
                 int joined = l->snap.state == EDEN_LOBBY_CONNECTED;
@@ -520,8 +525,10 @@ int eden_lobby_connect(eden_lobby *l, const char *host, uint16_t port, const cha
     stop_thread(l);
 
     pthread_mutex_lock(&l->mu);
-    char saved_gname[128]; snprintf(saved_gname, sizeof saved_gname, "%s", l->game_name);
+    char saved_gname[128], saved_gver[32];
+    snprintf(saved_gname, sizeof saved_gname, "%s", l->game_name);
     uint64_t saved_tid = l->title_id;
+    snprintf(saved_gver, sizeof saved_gver, "%s", l->game_version);
     memset(&l->snap, 0, sizeof l->snap);
     free(l->last_room_pkt); l->last_room_pkt = NULL; l->last_room_len = 0;
     l->last_self_chat[0] = 0;
@@ -539,6 +546,7 @@ int eden_lobby_connect(eden_lobby *l, const char *host, uint16_t port, const cha
     snprintf(l->ipc_name, sizeof l->ipc_name, "%s", ipc_name ? ipc_name : "");
     snprintf(l->game_name, sizeof l->game_name, "%s", saved_gname);
     l->title_id = saved_tid;
+    snprintf(l->game_version, sizeof l->game_version, "%s", saved_gver);
     uint64_t ver = bump_locked(l);
     pthread_mutex_unlock(&l->mu);
 
@@ -569,11 +577,12 @@ void eden_lobby_disconnect(eden_lobby *l) {
     notify_cb(l, ver);
 }
 
-void eden_lobby_set_game(eden_lobby *l, const char *game_name, uint64_t title_id) {
+void eden_lobby_set_game(eden_lobby *l, const char *game_name, uint64_t title_id, const char *game_version) {
     if (!l) return;
     pthread_mutex_lock(&l->mu);
     snprintf(l->game_name, sizeof l->game_name, "%s", game_name ? game_name : "");
     l->title_id = title_id;
+    snprintf(l->game_version, sizeof l->game_version, "%s", game_version ? game_version : "");
     int up = l->thread_up && l->snap.state == EDEN_LOBBY_CONNECTED;
     pthread_mutex_unlock(&l->mu);
     if (up) enqueue(l, LMSG_GAME, NULL, 0);

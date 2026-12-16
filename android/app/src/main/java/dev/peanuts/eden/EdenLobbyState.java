@@ -1,8 +1,11 @@
 package dev.peanuts.eden;
 
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
+import java.util.TimeZone;
 
 /**
  * Immutable snapshot of live Eden Room lobby state parsed from {@code EdenLobbyNative.snapshot()} (pure Java, JVM-testable).
@@ -19,12 +22,19 @@ public final class EdenLobbyState {
         public final String fakeIp;
         public final String gameName;
         public final String gameIdHex;
+        public final String gameVersion;
 
-        public Member(String nick, String fakeIp, String gameName, String gameIdHex) {
+        public Member(String nick, String fakeIp, String gameName, String gameIdHex, String gameVersion) {
             this.nick = nick;
             this.fakeIp = fakeIp;
             this.gameName = gameName;
             this.gameIdHex = gameIdHex;
+            this.gameVersion = gameVersion == null ? "" : gameVersion;
+        }
+
+        public String gameDisplay() {
+            if (gameName.isEmpty()) return "In lobby";
+            return gameVersion.isEmpty() ? gameName : gameName + " (" + gameVersion + ")";
         }
     }
 
@@ -33,12 +43,25 @@ public final class EdenLobbyState {
         public final boolean system;
         public final String sender;
         public final String text;
+        public final long timestampSec;
 
-        public ChatItem(long id, boolean system, String sender, String text) {
+        public ChatItem(long id, boolean system, String sender, String text, long timestampSec) {
             this.id = id;
             this.system = system;
             this.sender = sender;
             this.text = text;
+            this.timestampSec = timestampSec;
+        }
+
+        public String timePrefix() {
+            return timePrefix(TimeZone.getDefault());
+        }
+
+        public String timePrefix(TimeZone tz) {
+            if (timestampSec <= 0) return "";
+            Calendar cal = Calendar.getInstance(tz != null ? tz : TimeZone.getDefault());
+            cal.setTimeInMillis(timestampSec * 1000L);
+            return String.format(Locale.ROOT, "[%02d:%02d] ", cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE));
         }
     }
 
@@ -128,10 +151,10 @@ public final class EdenLobbyState {
                     }
                     break;
                 case "M":
-                    if (p.length >= 5) members.add(new Member(p[1], p[2], p[3], p[4]));
+                    if (p.length >= 5) members.add(new Member(p[1], p[2], p[3], p[4], p.length >= 6 ? p[5] : ""));
                     break;
                 case "C":
-                    if (p.length >= 5) chat.add(new ChatItem(parseLong(p[1], 0), "1".equals(p[2]), p[3], p[4]));
+                    if (p.length >= 5) chat.add(new ChatItem(parseLong(p[1], 0), "1".equals(p[2]), p[3], p[4], p.length >= 6 ? parseLong(p[5], 0) : 0));
                     break;
                 default:
                     break;

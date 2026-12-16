@@ -92,12 +92,14 @@ int main(void) {
     assert(atomic_load(&g_cb_count) > 0);
 
     assert(eden_lobby_send_chat(l, "hello from lobby") == 0);
-    eden_lobby_set_game(l, "Super Mario 3D World", 0x010028600EBDA000ull);
+    eden_lobby_set_game(l, "Super Mario 3D World", 0x010028600EBDA000ull, "2.0.0");
     for (uint64_t dl = mnow() + 3000; mnow() < dl;) {
         eden_lobby_snapshot(l, snap);
         int found_game = 0;
         for (int i = 0; i < snap->nmembers; i++) {
-            if (!strcmp(snap->members[i].nick, "LobbyGuest") && !strcmp(snap->members[i].game_name, "Super Mario 3D World")) {
+            if (!strcmp(snap->members[i].nick, "LobbyGuest")
+                    && !strcmp(snap->members[i].game_name, "Super Mario 3D World")
+                    && !strcmp(snap->members[i].game_version, "2.0.0")) {
                 found_game = 1;
             }
         }
@@ -107,12 +109,15 @@ int main(void) {
     }
     int found_chat = 0, found_game = 0;
     for (int i = 0; i < snap->nchat; i++) {
-        if (!snap->chat[i].is_system && !strcmp(snap->chat[i].sender, "LobbyGuest") && !strcmp(snap->chat[i].text, "hello from lobby")) {
+        if (!snap->chat[i].is_system && !strcmp(snap->chat[i].sender, "LobbyGuest")
+                && !strcmp(snap->chat[i].text, "hello from lobby") && snap->chat[i].ts_sec > 0) {
             found_chat = 1;
         }
     }
     for (int i = 0; i < snap->nmembers; i++) {
-        if (!strcmp(snap->members[i].nick, "LobbyGuest") && snap->members[i].game_id == 0x010028600EBDA000ull) found_game = 1;
+        if (!strcmp(snap->members[i].nick, "LobbyGuest")
+                && snap->members[i].game_id == 0x010028600EBDA000ull
+                && !strcmp(snap->members[i].game_version, "2.0.0")) found_game = 1;
     }
     assert(found_chat && found_game);
 
@@ -143,7 +148,7 @@ int main(void) {
     coop_eden_destroy(game);
     eden_lobby_snapshot(l, snap);
     assert(snap->state == EDEN_LOBBY_CONNECTED);
-    eden_lobby_set_game(l, "", 0);
+    eden_lobby_set_game(l, "", 0, "");
 
     coop_eden_node *game2 = coop_eden_env_node(&gh);
     assert(game2 != NULL);

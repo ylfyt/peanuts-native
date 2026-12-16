@@ -24,11 +24,13 @@ typedef struct {
     uint8_t fake_ip[4];
     char game_name[128];
     uint64_t game_id;
+    char game_version[32];
 } eden_lobby_member;
 
 typedef struct {
     uint64_t id;
     int is_system;
+    int64_t ts_sec;
     char sender[24];
     char text[512];
 } eden_lobby_chat;
@@ -57,7 +59,7 @@ void eden_lobby_destroy(eden_lobby *l);
 
 int eden_lobby_connect(eden_lobby *l, const char *host, uint16_t port, const char *nick, const char *pass, const char *ipc_name);
 void eden_lobby_disconnect(eden_lobby *l);
-void eden_lobby_set_game(eden_lobby *l, const char *game_name, uint64_t title_id);
+void eden_lobby_set_game(eden_lobby *l, const char *game_name, uint64_t title_id, const char *game_version);
 int eden_lobby_send_chat(eden_lobby *l, const char *text);
 void eden_lobby_snapshot(eden_lobby *l, eden_lobby_snapshot_t *out);
 

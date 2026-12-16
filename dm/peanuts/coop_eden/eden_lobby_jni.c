@@ -87,12 +87,14 @@ JNIEXPORT void JNICALL Java_dev_peanuts_eden_EdenLobbyNative_disconnect(JNIEnv *
     if (g_lobby) eden_lobby_disconnect(g_lobby);
 }
 
-JNIEXPORT void JNICALL Java_dev_peanuts_eden_EdenLobbyNative_setGame(JNIEnv *env, jclass cls, jstring jname, jlong titleId) {
+JNIEXPORT void JNICALL Java_dev_peanuts_eden_EdenLobbyNative_setGame(JNIEnv *env, jclass cls, jstring jname, jlong titleId, jstring jver) {
     (void)cls;
     if (!g_lobby) return;
     const char *name = jname ? (*env)->GetStringUTFChars(env, jname, NULL) : "";
-    eden_lobby_set_game(g_lobby, name, (uint64_t)titleId);
+    const char *ver = jver ? (*env)->GetStringUTFChars(env, jver, NULL) : "";
+    eden_lobby_set_game(g_lobby, name, (uint64_t)titleId, ver);
     if (jname && name) (*env)->ReleaseStringUTFChars(env, jname, name);
+    if (jver && ver) (*env)->ReleaseStringUTFChars(env, jver, ver);
 }
 
 JNIEXPORT jint JNICALL Java_dev_peanuts_eden_EdenLobbyNative_sendChat(JNIEnv *env, jclass cls, jstring jtext) {
@@ -126,22 +128,24 @@ JNIEXPORT jstring JNICALL Java_dev_peanuts_eden_EdenLobbyNative_snapshot(JNIEnv 
                        host, (unsigned)s->port, nick,
                        s->fake_ip[0], s->fake_ip[1], s->fake_ip[2], s->fake_ip[3]);
 
-    for (int i = 0; i < s->nmembers && pos > 0 && (size_t)pos + 300 < cap; i++) {
-        char mn[24], mg[128];
+    for (int i = 0; i < s->nmembers && pos > 0 && (size_t)pos + 340 < cap; i++) {
+        char mn[24], mg[128], mv[32];
         clean_utf8(mn, sizeof mn, s->members[i].nick);
         clean_utf8(mg, sizeof mg, s->members[i].game_name);
-        int w = snprintf(out + pos, cap - (size_t)pos, "M\t%s\t%u.%u.%u.%u\t%s\t%016llx\n",
+        clean_utf8(mv, sizeof mv, s->members[i].game_version);
+        int w = snprintf(out + pos, cap - (size_t)pos, "M\t%s\t%u.%u.%u.%u\t%s\t%016llx\t%s\n",
                          mn, s->members[i].fake_ip[0], s->members[i].fake_ip[1],
                          s->members[i].fake_ip[2], s->members[i].fake_ip[3],
-                         mg, (unsigned long long)s->members[i].game_id);
+                         mg, (unsigned long long)s->members[i].game_id, mv);
         if (w > 0 && (size_t)w < cap - (size_t)pos) pos += w;
     }
     for (int i = 0; i < s->nchat && pos > 0 && (size_t)pos + 600 < cap; i++) {
         char cs[24], ct[512];
         clean_utf8(cs, sizeof cs, s->chat[i].sender);
         clean_utf8(ct, sizeof ct, s->chat[i].text);
-        int w = snprintf(out + pos, cap - (size_t)pos, "C\t%llu\t%d\t%s\t%s\n",
-                         (unsigned long long)s->chat[i].id, s->chat[i].is_system, cs, ct);
+        int w = snprintf(out + pos, cap - (size_t)pos, "C\t%llu\t%d\t%s\t%s\t%lld\n",
+                         (unsigned long long)s->chat[i].id, s->chat[i].is_system, cs, ct,
+                         (long long)s->chat[i].ts_sec);
         if (w > 0 && (size_t)w < cap - (size_t)pos) pos += w;
     }
 

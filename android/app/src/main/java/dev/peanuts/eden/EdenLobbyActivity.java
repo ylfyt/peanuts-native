@@ -400,7 +400,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             name.setSingleLine(true);
             name.setEllipsize(TextUtils.TruncateAt.END);
             row.addView(name, PUi.fill());
-            String gameText = !m.gameName.isEmpty() ? "Playing " + m.gameName : "In lobby";
+            String gameText = !m.gameName.isEmpty() ? "Playing " + m.gameDisplay() : "In lobby";
             TextView game = PUi.small(this, gameText);
             game.setSingleLine(true);
             game.setEllipsize(TextUtils.TruncateAt.END);
@@ -421,15 +421,18 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             TextView tv = new TextView(this);
             tv.setTextSize(14);
             tv.setLineSpacing(0, 1.15f);
+            String tp = c.timePrefix();
             if (c.system) {
-                tv.setText(c.text);
+                tv.setText(tp + c.text);
                 tv.setTextColor(PUi.col(this, R.color.bn_text_2));
                 tv.setTypeface(PUi.face(500));
             } else {
                 SpannableStringBuilder sb = new SpannableStringBuilder();
+                if (!tp.isEmpty()) sb.append(tp);
+                int start = sb.length();
                 sb.append(c.sender).append(": ");
-                sb.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), 0, c.sender.length() + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                sb.setSpan(new ForegroundColorSpan(PUi.col(this, R.color.bn_accent)), 0, c.sender.length() + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new StyleSpan(android.graphics.Typeface.BOLD), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new ForegroundColorSpan(PUi.col(this, R.color.bn_accent)), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 sb.append(c.text);
                 tv.setText(sb);
                 tv.setTextColor(PUi.col(this, R.color.bn_text));

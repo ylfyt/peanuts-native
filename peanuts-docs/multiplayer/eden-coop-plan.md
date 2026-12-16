@@ -147,8 +147,20 @@ Goal: Match Eden's lobby workflow — connect to an Eden room directly from the 
 
 ---
 
-### Phase 5.1 (TBD): In-Game SidePanel Player List & Chat
-- Show live Eden Room **Players list** and/or **Chat** inside the in-game `SidePanel` (quick menu) during gameplay, synced over the existing `EdenRoomService` `Messenger` connection (`TBD` — layout, controller focus/input, and chat sending from in-game).
+### Phase 5.1 (Done): In-Game SidePanel Players, Chat & Game Version
+1. **Game version in player status (`"Mario Kart (2.0.0)"`):**
+   - **Native (`eden_lobby.h`, `eden_lobby.c`, `eden_lobby_jni.c`):** Store `game_version[32]` on `eden_lobby` and `eden_lobby_member`, transmit it in `CE_ID_SET_GAME_INFO`, parse it in `CE_ID_ROOM_INFORMATION`, and append it as the 6th tab column in `snapshot()`.
+   - **`GameActivity` -> `EdenInGameOverlay`:** Once `pack` loads in `GameActivity`, safely parse `pack.gameVersion(game)` as `long` (`try/catch (NumberFormatException)` for multi-program selectors like `"program/1"`) and pass to `Profile.of(id).display(v)` (only clean display strings like `2.0.0`, skipping raw integer fallbacks), pushing it over `Messenger` via `setGameVersion(...)`.
+   - **`EdenLobbyState.Member.gameDisplay()`:** Format `Mario Kart (2.0.0)` (falling back to `gameName` when empty, or `"In lobby"` when not in a game). Shared by both Library Lobby (`EdenLobbyActivity`) and in-game `SidePanel`.
+2. **Existing `Messenger` IPC (`EdenRoomService` + `EdenInGameOverlay`):**
+   - Cache the single `raw` snapshot string in `EdenRoomService.refreshState()`. Keep `MSG_STATUS` tiny (`room` count only) during normal gameplay; send `"snapshot"` only while `EdenRoomTab` is open via `MSG_WATCH` (`arg1 = 1/0` on attach/detach, zero Binder bloat while `SidePanel` is closed).
+   - Add `MSG_SET_GAME`, `MSG_SEND_CHAT`, `MSG_DISCONNECT`, and `MSG_WATCH` to `EdenRoomService`.
+3. **In-Game `SidePanel` (`ModsPanel` + `EdenRoomTab`):**
+   - Reuse the **`Players`** tab in `ModsPanel` with a 2-tab bar at the top: **`[ Local | Room ]`** (both tabs always visible; the inactive mode's tab is disabled/greyed out and non-focusable, never hidden):
+     - **Eden Room active:** `Room` tab active (`dev.peanuts.eden.EdenRoomTab`), `Local` tab disabled.
+     - **Eden Room not active (from Library):** `Local` tab active (existing `PlayersTab.fill(...)` untouched), `Room` tab disabled.
+   - Remove now-unused `Rail.disabled()` / `Rail.isDisabled()` from `Rail.java`, `SidePanel.java`, and `ModsPanel.java` (~25 lines deleted); `PlayersTab.java` and `dev/peanuts/local/` stay untouched, while Library Peanuts Local controls remain disabled when connected to an Eden Room.
+   - `EdenRoomTab` shows: room header (name, status, `2/8`), **Send message** button (opens a `dev.peanuts.ui.Sheet` input dialog with single-line `IME_ACTION_SEND` and auto-focused keyboard so it does not resize the game surface and `test_dialogs.py` stays green), **Disconnect** button (with a `dev.peanuts.ui.Sheet` confirmation dialog), live **Players** list (nickname, `(you)`, `gameDisplay()` / `In lobby`, no IP), and live **Chat** log (`[HH:mm]` local timestamps in both Library Lobby and SidePanel; SidePanel shows the latest `30` messages newest-first).
 
 ---
 
@@ -167,6 +179,7 @@ Goal: Match Eden's lobby workflow — connect to an Eden room directly from the 
 | **Device — Regression** | Eden Room = `Off` -> Peanuts Local test (e.g. Super Mario 3D World) | mDNS discovery & room codes work identically to `0.2.1` |
 | **Device — Join (v1)** | Eden (PC/Android) hosts -> Phone joins via LAN IP, Tailscale `100.*`, and domain name | ✅ Verified on device (connected & joined game session) |
 | **Phase 5 — Lobby & IPC Bridge** | `t_eden_lobby` (native loopback: connect, wrong password, member list, chat, `SetGameInfo`, `AF_UNIX` bridge forwarding LDN + UDP proxy to `DM_EDEN_ROOM=ipc:...` client, clean game detach without dropping room) + APK build + on-device Library Lobby/Chat, background persistence on Back, and in-game corner pill indicator | All assertions pass; `Peanuts Local` tests untouched & green; Lobby/Chat works before launching a game and stays connected across launch/exit |
+| **Phase 5.1: SidePanel & Game Version** | `t_eden_lobby` (`game_version` round-trip in `SetGameInfo` + `RoomInformation`), `EdenLobbyStateJvmTest` (`gameVersion` + `gameDisplay()`), `test_ingame_menus.py`, `test_dialogs.py`, `test_docs.py` | All assertions pass; `Players` tab shows live Eden Players + Chat + Send + Disconnect in-game, and both Library Lobby and SidePanel show `Game (X.Y.Z)` |
 | **Device — Host (Phase 6)** | Deferred to Phase 6 | — |
 
 ---
@@ -177,7 +190,7 @@ Goal: Match Eden's lobby workflow — connect to an Eden room directly from the 
 2. **Scope & Phasing:**
    - **v1 (Phases 1–4 — Done):** Minimal Join-only flow with global 4-field modal (`files/eden/room.txt`) and direct ENet in `:game`.
    - **Phase 5 (Done):** In-app `EdenRoomService` (`stopWithTask="true"`, no notification) + `AF_UNIX` bridge (`DM_EDEN_ROOM=ipc:<socket>`), full-screen `EdenLobbyActivity` replacing v1 modal (compact header badge `2/8`, virtual IP hidden), built-in Overlay `"Room"` item (`IconSpan.ROOM` in Pill/Table/Classic), and Peanuts Local UI controls kept visible-but-disabled while connected.
-   - **Phase 5.1 (TBD):** In-game `SidePanel` player list / chat while playing in an Eden Room.
+   - **Phase 5.1 (Done):** In-game `SidePanel` `Players` tab gets a `[ Local | Room ]` sub-tab bar (inactive mode disabled/greyed out, not hidden), showing `EdenRoomTab` (Players + Chat newest-first capped at `30` + Send dialog + Disconnect) in Eden mode and untouched `PlayersTab` in Local mode, plus `[HH:mm]` chat timestamps and game version (`Game (2.0.0)`) in both Library Lobby and SidePanel.
    - **Phase 6 (Deferred):** Host Eden Room UI & server in `EdenRoomService`.
 3. **In-Game Status (Phase 5):** Integrated into Peanuts' built-in Overlay (`Room`, using `IconSpan.ROOM` in Pill mode); in-game chat UI stays out of scope for Phase 5.
 4. **Test APK Configuration:** Side-by-side custom app ID (`-PnxGenericHost=true -PnxAppId=custom -PnxLabel="Peanuts Eden"`).

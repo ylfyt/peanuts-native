@@ -17,7 +17,7 @@ final class EdenLobbyNative {
     static native void init(Listener listener);
     static native int connect(String host, int port, String nick, String pass, String ipcSocket);
     static native void disconnect();
-    static native void setGame(String gameName, long titleId);
+    static native void setGame(String gameName, long titleId, String gameVersion);
     static native int sendChat(String text);
     static native String snapshot();
 }
