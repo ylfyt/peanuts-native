@@ -37,6 +37,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 
 import dev.nxnative.android.R;
 import dev.peanuts.ui.PUi;
@@ -48,7 +49,11 @@ import dev.peanuts.ui.Toasts;
  * Pressing Back returns to the Library while keeping {@link EdenRoomService} connected in the background.
  */
 public final class EdenLobbyActivity extends Activity implements EdenRoomService.Listener {
+    private static final AtomicLong PING_GEN = new AtomicLong();
+    private static final int PING_TIMEOUT_MS = 2500;
+
     private final ExecutorService httpExec = Executors.newSingleThreadExecutor();
+    private final ExecutorService pingExec = Executors.newFixedThreadPool(2);
 
     private LinearLayout root;
     private LinearLayout headerRow;
@@ -62,7 +67,9 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     private LinearLayout connectCard;
     private TextView connectErrorBox;
     private EditText hostIn, portIn, userIn, passIn;
-    private Button connectBtn, browseBtn;
+    private Button connectBtn, browseBtn, directPingBtn;
+    private TextView directPingText;
+    private boolean directPinging;
     private LinearLayout recentCard;
     private LinearLayout recentList;
 
@@ -89,10 +96,10 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     // Unified Public room confirm modal (with inline Connect loading + error)
     private AlertDialog publicConfirmDialog;
     private EditText publicModalUserIn, publicModalPassIn;
-    private TextView publicModalErrorBox, publicModalLoadingText;
+    private TextView publicModalErrorBox, publicModalLoadingText, publicModalPingText;
     private View publicModalLoadingRow;
-    private Button publicModalConnectBtn;
-    private boolean publicModalConnecting;
+    private Button publicModalConnectBtn, publicModalRePingBtn;
+    private boolean publicModalConnecting, publicModalPinging;
 
     // Connecting popup for Direct Connect and 1-tap Recent rooms (and backgrounded resume fallback)
     private AlertDialog connectingDialog;
@@ -151,6 +158,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     }
 
     @Override protected void onStop() {
+        cancelDirectPing(false);
         dismissPublicConfirmDialog();
         dismissConnectingDialog();
         EdenRoomService.removeListener(this);
@@ -158,10 +166,12 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     }
 
     @Override protected void onDestroy() {
+        cancelDirectPing(false);
         dismissPublicConfirmDialog();
         dismissConnectingDialog();
         publicFetchGen++;
         httpExec.shutdownNow();
+        pingExec.shutdownNow();
         if (isFinishing()) EdenRoomService.clearFailure();
         super.onDestroy();
     }
@@ -300,6 +310,16 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
 
         PUi.add(card, hostPortRow, 12);
 
+        TextWatcher pingClearWatcher = new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                cancelDirectPing(true);
+            }
+        };
+        hostIn.addTextChangedListener(pingClearWatcher);
+        portIn.addTextChangedListener(pingClearWatcher);
+
         PUi.add(card, Sheet.heading(this, "Username"), 10);
         userIn = makeField("4-20 chars (blank = auto)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         userIn.setText(saved.username);
@@ -311,8 +331,19 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         passIn.setText(saved.password);
         PUi.add(card, passIn, 4);
 
+        LinearLayout actionRow = new LinearLayout(this);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
         connectBtn = PUi.button(this, "Connect", PUi.Kind.PRIMARY, v -> submitConnect());
-        PUi.add(card, connectBtn, 14);
+        LinearLayout.LayoutParams cblp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f);
+        cblp.rightMargin = PUi.dp(this, 8);
+        actionRow.addView(connectBtn, cblp);
+        directPingBtn = PUi.button(this, "Ping", PUi.Kind.TONAL, v -> startDirectPing());
+        actionRow.addView(directPingBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        PUi.add(card, actionRow, 14);
+
+        directPingText = PUi.small(this, "");
+        directPingText.setVisibility(View.GONE);
+        PUi.add(card, directPingText, 6);
 
         browseBtn = PUi.button(this, "Browse public rooms", PUi.Kind.TONAL, v -> openPublicBrowse());
         PUi.add(card, browseBtn, 8);
@@ -559,6 +590,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         String pwErr = EdenRoomConfig.passwordError(pw);
         if (pwErr != null) { passIn.setError(pwErr); passIn.requestFocus(); return; }
 
+        cancelDirectPing(false);
         EdenRoomConfig form = new EdenRoomConfig(false, h, EdenRoomConfig.parsePort(pRaw), u, pw);
         returnToPublicOnLeave = false;
         connectingLabel = form.host + ":" + form.port;
@@ -580,6 +612,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             Toasts.makeText(this, pwErr, Toast.LENGTH_SHORT).show();
             return;
         }
+        cancelDirectPing(false);
         returnToPublicOnLeave = false;
         connectingLabel = e.displayName();
         EdenRoomService.connect(this, e.host, e.port, u.trim(), e.password, e.isPublic);
@@ -587,6 +620,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
 
     private void fillFormFromRecent(EdenRecentRooms.Entry e) {
         EdenRoomService.clearFailure();
+        cancelDirectPing(true);
         hostIn.setText(e.host);
         hostIn.setError(null);
         portIn.setText(String.valueOf(e.port));
@@ -599,6 +633,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     }
 
     private void openPublicBrowse() {
+        cancelDirectPing(false);
         EdenRoomService.clearFailure();
         setPublicBrowse(true);
         if ((!publicLoaded || publicError != null) && !publicLoading) {
@@ -828,6 +863,21 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         Sheet.Body body = new Sheet.Body(this);
         body.text(PUi.joined(r.subtitleDisplay(), r.countLabel(), r.address + ":" + r.port));
 
+        LinearLayout pingRow = PUi.row(this);
+        publicModalPingText = PUi.small(this, "Ping: checking…");
+        pingRow.addView(publicModalPingText, PUi.weight());
+        publicModalRePingBtn = PUi.button(this, "Re-ping", PUi.Kind.TONAL, v -> startPublicModalPing(r));
+        publicModalRePingBtn.setTextSize(13);
+        publicModalRePingBtn.setMinHeight(PUi.dp(this, 36));
+        publicModalRePingBtn.setMinimumHeight(PUi.dp(this, 36));
+        int rhp = PUi.dp(this, 12);
+        publicModalRePingBtn.setPadding(rhp, 0, rhp, 0);
+        publicModalRePingBtn.setEnabled(false);
+        LinearLayout.LayoutParams rplp = PUi.wrap();
+        rplp.leftMargin = PUi.dp(this, 10);
+        pingRow.addView(publicModalRePingBtn, rplp);
+        body.add(pingRow, Sheet.LABEL);
+
         publicModalErrorBox = makeErrorBanner();
         body.add(publicModalErrorBox, Sheet.LABEL);
 
@@ -906,6 +956,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             if (!cleanUser.equals(prev.username)) {
                 EdenRoom.save(this, new EdenRoomConfig(prev.enabled, prev.host, prev.port, cleanUser, prev.password));
             }
+            cancelPublicPing(true);
             returnToPublicOnLeave = true;
             connectingLabel = r.name;
             setPublicModalBusy(true, "Connecting to " + r.name + "…");
@@ -955,12 +1006,106 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         publicConfirmDialog = d;
         publicModalConnecting = false;
         d.show();
+        startPublicModalPing(r);
+    }
+
+    private interface PingCallback {
+        void onDone(int rttMs);
+    }
+
+    private void launchPing(String host, int port, PingCallback cb) {
+        if (isFinishing() || isDestroyed() || pingExec.isShutdown()) return;
+        long gen = PING_GEN.incrementAndGet();
+        EdenLobbyNative.setPingGen(gen);
+        pingExec.execute(() -> {
+            final int res = EdenLobbyNative.ping(host, port, PING_TIMEOUT_MS, gen);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (PING_GEN.get() != gen) return;
+                cb.onDone(res);
+            });
+        });
+    }
+
+    private void applyPingText(TextView tv, int rttMs) {
+        if (rttMs < 0) {
+            tv.setText("Ping: unreachable");
+            tv.setTextColor(PUi.col(this, R.color.bn_danger));
+            return;
+        }
+        tv.setText("Ping: " + rttMs + " ms");
+        int color = rttMs <= 50 ? R.color.bn_leaf : (rttMs <= 150 ? R.color.bn_accent : R.color.bn_danger);
+        tv.setTextColor(PUi.col(this, color));
+    }
+
+    private void startDirectPing() {
+        String h = hostIn.getText().toString();
+        String pRaw = portIn.getText().toString();
+        String hErr = EdenRoomConfig.hostError(h);
+        if (hErr != null) { hostIn.setError(hErr); hostIn.requestFocus(); return; }
+        String pErr = EdenRoomConfig.portError(pRaw);
+        if (pErr != null) { portIn.setError(pErr); portIn.requestFocus(); return; }
+        int port = EdenRoomConfig.parsePort(pRaw);
+        String host = h.trim();
+        directPinging = true;
+        directPingBtn.setEnabled(false);
+        directPingText.setText("Ping: checking…");
+        directPingText.setTextColor(PUi.col(this, R.color.bn_text_2));
+        directPingText.setVisibility(View.VISIBLE);
+        launchPing(host, port, rtt -> {
+            directPinging = false;
+            directPingBtn.setEnabled(true);
+            applyPingText(directPingText, rtt);
+            directPingText.setVisibility(View.VISIBLE);
+        });
+    }
+
+    private void cancelDirectPing(boolean hideAll) {
+        boolean was = directPinging;
+        if (was) {
+            EdenLobbyNative.setPingGen(PING_GEN.incrementAndGet());
+            directPinging = false;
+        }
+        if (directPingBtn != null) directPingBtn.setEnabled(true);
+        if (directPingText != null && (hideAll || was)) {
+            directPingText.setVisibility(View.GONE);
+        }
+    }
+
+    private void startPublicModalPing(EdenPublicRoom r) {
+        if (publicConfirmDialog == null || !publicConfirmDialog.isShowing() || publicModalConnecting) return;
+        publicModalPinging = true;
+        if (publicModalRePingBtn != null) publicModalRePingBtn.setEnabled(false);
+        if (publicModalPingText != null) {
+            publicModalPingText.setText("Ping: checking…");
+            publicModalPingText.setTextColor(PUi.col(this, R.color.bn_text_2));
+        }
+        launchPing(r.address, r.port, rtt -> {
+            if (publicConfirmDialog == null || !publicConfirmDialog.isShowing()) return;
+            publicModalPinging = false;
+            if (publicModalRePingBtn != null) publicModalRePingBtn.setEnabled(!publicModalConnecting);
+            if (publicModalPingText != null) applyPingText(publicModalPingText, rtt);
+        });
+    }
+
+    private void cancelPublicPing(boolean clearChecking) {
+        boolean was = publicModalPinging;
+        if (was) {
+            EdenLobbyNative.setPingGen(PING_GEN.incrementAndGet());
+            publicModalPinging = false;
+        }
+        if (publicModalRePingBtn != null) publicModalRePingBtn.setEnabled(!publicModalConnecting);
+        if (clearChecking && was && publicModalPingText != null) {
+            publicModalPingText.setText("Ping: —");
+            publicModalPingText.setTextColor(PUi.col(this, R.color.bn_text_2));
+        }
     }
 
     private void setPublicModalBusy(boolean busy, String statusMsg) {
         publicModalConnecting = busy;
         if (publicModalUserIn != null) publicModalUserIn.setEnabled(!busy);
         if (publicModalPassIn != null) publicModalPassIn.setEnabled(!busy);
+        if (publicModalRePingBtn != null) publicModalRePingBtn.setEnabled(!busy && !publicModalPinging);
         if (publicModalConnectBtn != null) {
             publicModalConnectBtn.setEnabled(!busy);
             publicModalConnectBtn.setText(busy ? "Connecting…" : "Connect");
@@ -977,6 +1122,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     }
 
     private void dismissPublicConfirmDialog() {
+        cancelPublicPing(false);
         if (publicConfirmDialog != null) {
             publicConfirmDialog.setOnCancelListener(null);
             if (publicConfirmDialog.isShowing()) publicConfirmDialog.dismiss();
@@ -987,6 +1133,8 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         publicModalErrorBox = null;
         publicModalLoadingText = null;
         publicModalLoadingRow = null;
+        publicModalPingText = null;
+        publicModalRePingBtn = null;
         publicModalConnectBtn = null;
         publicModalConnecting = false;
     }

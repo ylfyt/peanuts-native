@@ -9,6 +9,7 @@
 #include <enet/enet.h>
 #include <arpa/inet.h>
 #include <errno.h>
+#include <limits.h>
 #include <poll.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -361,6 +362,23 @@ static void on_ipc_frame(void *u, const uint8_t *m, size_t len) {
 static pthread_once_t g_lobby_enet_once = PTHREAD_ONCE_INIT;
 static int g_lobby_enet_ok;
 static void lobby_enet_once(void) { g_lobby_enet_ok = enet_initialize() == 0; }
+static _Atomic uint64_t g_ping_gen;
+
+static int resolve_host(const char *host, uint16_t port, ENetAddress *out, const char **err) {
+    memset(out, 0, sizeof *out);
+    char resolve[256];
+    snprintf(resolve, sizeof resolve, "%s", !strcmp(host, "localhost") ? "127.0.0.1" : host);
+    if (enet_address_set_host(out, resolve) != 0) {
+        if (err) *err = "Could not resolve host name.";
+        return -1;
+    }
+    if (!ce_valid_unicast_ipv4(out->host)) {
+        if (err) *err = "Host resolved to an unusable IPv4 address.";
+        return -2;
+    }
+    out->port = port;
+    return 0;
+}
 
 static void *lobby_main(void *arg) {
     eden_lobby *l = arg;
@@ -399,17 +417,13 @@ static void *lobby_main(void *arg) {
 
         uint64_t now = now_ms();
         if (!t.peer && now >= t.retry_at) {
-            ENetAddress a; memset(&a, 0, sizeof a);
-            char resolve[256];
-            snprintf(resolve, sizeof resolve, "%s", !strcmp(host, "localhost") ? "127.0.0.1" : host);
-            if (enet_address_set_host(&a, resolve) != 0) {
-                if (!t.ever_joined) { fail_session(l, &t, "Could not resolve host name."); break; }
+            ENetAddress a;
+            const char *rerr = NULL;
+            int rc = resolve_host(host, port, &a, &rerr);
+            if (rc != 0) {
+                if (!t.ever_joined || rc != -1) { fail_session(l, &t, rerr); break; }
                 t.retry_at = now + 3000;
-            } else if (!ce_valid_unicast_ipv4(a.host)) {
-                fail_session(l, &t, "Host resolved to an unusable IPv4 address.");
-                break;
             } else {
-                a.port = port;
                 t.peer = enet_host_connect(t.client, &a, 1, 0);
                 if (!t.peer) {
                     if (!t.ever_joined) { fail_session(l, &t, "Could not open ENet connection."); break; }
@@ -620,4 +634,52 @@ void eden_lobby_snapshot(eden_lobby *l, eden_lobby_snapshot_t *out) {
     pthread_mutex_lock(&l->mu);
     *out = l->snap;
     pthread_mutex_unlock(&l->mu);
+}
+
+void eden_lobby_ping_set_gen(uint64_t gen) {
+    uint64_t cur = atomic_load(&g_ping_gen);
+    while (gen > cur && !atomic_compare_exchange_weak(&g_ping_gen, &cur, gen)) {}
+}
+
+int eden_lobby_ping(const char *host, uint16_t port, int timeout_ms, uint64_t gen) {
+    if (!host || !*host || !port || timeout_ms <= 0 || !ce_valid_host_chars(host)) return -1;
+    pthread_once(&g_lobby_enet_once, lobby_enet_once);
+    if (!g_lobby_enet_ok) return -1;
+    if (atomic_load(&g_ping_gen) != gen) return -1;
+
+    ENetAddress a;
+    if (resolve_host(host, port, &a, NULL) != 0) return -1;
+    if (atomic_load(&g_ping_gen) != gen) return -1;
+
+    ENetHost *client = enet_host_create(NULL, 1, 1, 0, 0);
+    if (!client) return -1;
+    ENetPeer *peer = enet_host_connect(client, &a, 1, 0);
+    if (!peer) { enet_host_destroy(client); return -1; }
+
+    uint64_t t0 = now_ms();
+    uint64_t deadline = t0 + (uint64_t)timeout_ms;
+    int rtt = -1;
+    while (atomic_load(&g_ping_gen) == gen) {
+        uint64_t now = now_ms();
+        if (now >= deadline) break;
+        uint64_t left = deadline - now;
+        enet_uint32 wait = left < 50 ? (enet_uint32)left : 50;
+        ENetEvent ev;
+        int rc = enet_host_service(client, &ev, wait);
+        if (rc < 0) break;
+        if (rc == 0) continue;
+        if (ev.type == ENET_EVENT_TYPE_CONNECT) {
+            uint64_t d = now_ms() - t0;
+            rtt = d < 1 ? 1 : (d > INT_MAX ? INT_MAX : (int)d);
+            enet_peer_disconnect_now(ev.peer, 0);
+            break;
+        }
+        if (ev.type == ENET_EVENT_TYPE_RECEIVE) {
+            enet_packet_destroy(ev.packet);
+        } else if (ev.type == ENET_EVENT_TYPE_DISCONNECT) {
+            break;
+        }
+    }
+    enet_host_destroy(client);
+    return rtt;
 }

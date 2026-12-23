@@ -5,6 +5,7 @@
 #include "../eden_lobby.h"
 #include "../coop_eden_api.h"
 #include <assert.h>
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,6 +29,18 @@ static uint16_t pick_port(void) {
     struct timespec ts;
     clock_gettime(CLOCK_REALTIME, &ts);
     return (uint16_t)(30000 + ((ts.tv_nsec ^ (long)getpid()) % 20000));
+}
+
+typedef struct {
+    uint16_t port;
+    uint64_t gen;
+    int result;
+} ping_arg_t;
+
+static void *ping_worker(void *arg) {
+    ping_arg_t *pa = arg;
+    pa->result = eden_lobby_ping("127.0.0.1", pa->port, 2500, pa->gen);
+    return NULL;
 }
 
 int main(void) {
@@ -166,9 +179,55 @@ int main(void) {
     eden_lobby_snapshot(l, snap);
     assert(snap->state == EDEN_LOBBY_OFF);
 
+    // 6. ENet UDP ping checks (before shutting down host): live server, no join/chat spam, invalid, unreachable, stale gen, cancel
+    eden_lobby_ping_set_gen(1);
+    int prtt = eden_lobby_ping("127.0.0.1", port, 2000, 1);
+    assert(prtt >= 1 && prtt < 2000);
+    assert(eden_lobby_ping("localhost", port, 2000, 1) >= 1);
+    assert(eden_lobby_ping("0.0.0.0", port, 500, 1) == -1);
+    assert(eden_lobby_ping("bad host!", port, 500, 1) == -1);
+    assert(eden_lobby_ping("", port, 500, 1) == -1);
+    assert(eden_lobby_ping("127.0.0.1", port, 500, 0) == -1);
+
+    // Ensure ping did not join the room or spam chat (verify with a fresh lobby connect)
+    assert(eden_lobby_connect(l, "127.0.0.1", port, "LobbyCheck", "secretpw", "") == 0);
+    for (uint64_t dl = mnow() + 3000; mnow() < dl;) {
+        eden_lobby_snapshot(l, snap);
+        if (snap->state == EDEN_LOBBY_CONNECTED && snap->nmembers >= 2) break;
+        struct timespec ts = {0, 10000000};
+        nanosleep(&ts, NULL);
+    }
+    eden_lobby_snapshot(l, snap);
+    assert(snap->state == EDEN_LOBBY_CONNECTED);
+    assert(snap->nmembers == 2);
+    int found_check = 0;
+    for (int i = 0; i < snap->nmembers; i++) {
+        if (!strcmp(snap->members[i].nick, "LobbyCheck")) found_check = 1;
+    }
+    assert(found_check);
+    for (int i = 0; i < snap->nchat; i++) {
+        assert(strstr(snap->chat[i].text, "LobbyCheck") != NULL);
+    }
+    eden_lobby_disconnect(l);
+
+    uint16_t dead_port = (uint16_t)(port == 65000 ? 65001 : port + 1);
+    assert(eden_lobby_ping("127.0.0.1", dead_port, 300, 1) == -1);
+
+    ping_arg_t pa = {dead_port, 2, 0};
+    eden_lobby_ping_set_gen(2);
+    uint64_t ct0 = mnow();
+    pthread_t pt;
+    assert(pthread_create(&pt, NULL, ping_worker, &pa) == 0);
+    struct timespec cts = {0, 80000000};
+    nanosleep(&cts, NULL);
+    eden_lobby_ping_set_gen(3);
+    pthread_join(pt, NULL);
+    uint64_t celapsed = mnow() - ct0;
+    assert(pa.result == -1 && celapsed < 1000);
+
     free(snap);
     eden_lobby_destroy(l);
     coop_eden_destroy(host);
-    printf("OK: t_eden_lobby all assertions passed\n");
+    printf("OK: t_eden_lobby all assertions passed (ping=%dms, cancel=%llums)\n", prtt, (unsigned long long)celapsed);
     return 0;
 }

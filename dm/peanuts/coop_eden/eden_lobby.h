@@ -63,6 +63,9 @@ void eden_lobby_set_game(eden_lobby *l, const char *game_name, uint64_t title_id
 int eden_lobby_send_chat(eden_lobby *l, const char *text);
 void eden_lobby_snapshot(eden_lobby *l, eden_lobby_snapshot_t *out);
 
+void eden_lobby_ping_set_gen(uint64_t gen);
+int eden_lobby_ping(const char *host, uint16_t port, int timeout_ms, uint64_t gen);
+
 #ifdef __cplusplus
 }
 #endif

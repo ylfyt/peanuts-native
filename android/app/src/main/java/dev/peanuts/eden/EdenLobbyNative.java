@@ -20,4 +20,6 @@ final class EdenLobbyNative {
     static native void setGame(String gameName, long titleId, String gameVersion);
     static native int sendChat(String text);
     static native String snapshot();
+    static native void setPingGen(long gen);
+    static native int ping(String host, int port, int timeoutMs, long gen);
 }

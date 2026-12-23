@@ -111,6 +111,21 @@ JNIEXPORT jint JNICALL Java_dev_peanuts_eden_EdenLobbyNative_sendChat(JNIEnv *en
     return r;
 }
 
+JNIEXPORT void JNICALL Java_dev_peanuts_eden_EdenLobbyNative_setPingGen(JNIEnv *env, jclass cls, jlong gen) {
+    (void)env; (void)cls;
+    eden_lobby_ping_set_gen((uint64_t)gen);
+}
+
+JNIEXPORT jint JNICALL Java_dev_peanuts_eden_EdenLobbyNative_ping(
+        JNIEnv *env, jclass cls, jstring jhost, jint port, jint timeoutMs, jlong gen) {
+    (void)cls;
+    if (!jhost || port <= 0 || port > 65535 || timeoutMs <= 0) return -1;
+    const char *host = (*env)->GetStringUTFChars(env, jhost, NULL);
+    int r = host ? eden_lobby_ping(host, (uint16_t)port, (int)timeoutMs, (uint64_t)gen) : -1;
+    if (host) (*env)->ReleaseStringUTFChars(env, jhost, host);
+    return r;
+}
+
 JNIEXPORT jstring JNICALL Java_dev_peanuts_eden_EdenLobbyNative_snapshot(JNIEnv *env, jclass cls) {
     (void)cls;
     if (!g_lobby) return (*env)->NewStringUTF(env, "H\t0\t0\t\t\t0\t\t\n");
