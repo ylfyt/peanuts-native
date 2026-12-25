@@ -2,7 +2,7 @@
 
 Eden Room lets a Peanuts Native Android device join an [Eden](https://git.eden-emu.dev/eden-emu/eden)-compatible multiplayer room (network version 1, ENet over UDP, default port `24872`) to play local-wireless (`nn::ldn`) games with Eden PC or other Peanuts devices over LAN, Tailscale/VPN, or public rooms.
 
-Off by default. Peanuts Local (`engine/peanuts/coop/` and `app/src/main/java/dev/peanuts/local/`) is untouched and stays independent. Licence for `engine/peanuts/coop_eden/`: GPL-3.0-or-later (`third_party/enet/` is MIT).
+Off by default. Peanuts Local (`engine/peanuts/coop/` and `app/src/main/java/dev/peanuts/local/`) is untouched and stays independent. Licence for `engine/peanuts/coop_eden/`: GPL-3.0-or-later (`third_party/enet/` is MIT). Initial C room/LDN/UDP port adapted from PR #1210 by `blocker-3`.
 
 ## How it works
 
@@ -62,12 +62,21 @@ GameActivity (:game process)
 
 - **Python + JVM + wiring:** `python3 -m unittest tests/test_eden.py packer/tests/test_android_hud.py packer/tests/test_docs.py tests/test_local_players.py tests/test_local_room_state.py tests/test_dialogs.py tests/test_ingame_menus.py`
 - **Native C tests (ASan/UBSan):** `engine/host/tests/t_eden_dispatch.c`, `engine/peanuts/coop_eden/tests/t_coop_eden.c`, and `engine/peanuts/coop_eden/tests/t_eden_lobby.c` (compiled against vendored `third_party/zstd/zstddeclib.c` and `third_party/enet/*.c`).
-- **Side-by-side test APK:** `./gradlew apk -PnxApp=peanuts -PnxGenericHost=true -PnxAppId=custom -PnxLabel="Peanuts Eden" -PnxVersion=0.2.3-eden.1 -PnxPackEngine=fake`
+- **Side-by-side test APK:** `./gradlew apk -PnxApp=peanuts -PnxGenericHost=true -PnxAppId=eden -PnxLabel="Peanuts Eden" -PnxVersion=0.2.3-eden.1 -PnxPackEngine=fake` (drop `-PnxPackEngine=fake` for a real-engine release build)
 
 ## Known limitations
 
 - **Silent chat drops on some public rooms:** Eden's protocol never echoes a sender's own `IdChatMessage` back and has no rejection packet, so sent messages always display locally even if a public server silently drops guest chat. Verified working on self-hosted Eden rooms and other public rooms.
 - **Empty `IdJoinRequest.token`:** `eden_lobby.c` sends `""` (matching Eden PC's `src/yuzu/multiplayer/lobby.cpp`). `api.ynet-fun.xyz` does not issue real external JWTs (`/jwt/internal` returns a dummy string, `/jwt/external/<guid>` returns an empty body), so no web-token UI is included.
+
+## Fork & release workflow
+
+- **Branches:**
+  - `main`: pure mirror of upstream `igawa6/peanuts-native` (sync only, never commit here).
+  - `peanuts-eden`: default branch on the fork; holds the latest verified Eden line and CI release workflow.
+  - `feat/eden-*` (e.g. `feat/eden-0.2.4`): upgrade/feature branches created from `peanuts-eden` (older branches stay as backups).
+- **Upstream sync (zero force-push):** Sync `main` with upstream → create `feat/eden-0.x.y` from `peanuts-eden` → `git merge main` → resolve hook conflicts & commit → add any Eden changes in separate commits → run tests & verify build → `git checkout peanuts-eden` → `git merge --ff-only feat/eden-0.x.y`.
+- **Versioning & branding:** Build with `-PnxApp=peanuts -PnxGenericHost=true -PnxAppId=eden -PnxLabel="Peanuts Eden" -PnxVersion=0.x.y-eden.<n>` (`applicationId` `dev.nxnative.android.eden`) and tag releases as `v0.x.y-eden.<n>` (e.g. `v0.2.3-eden.1`).
 
 ---
 

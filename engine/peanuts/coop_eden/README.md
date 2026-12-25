@@ -1,6 +1,6 @@
 # Co-op over an Eden-compatible room (side-by-side)
 
-Local wireless for games that use `nn::ldn` and BSD datagram sockets: the phone joins an [Eden](https://git.eden-emu.dev/eden-emu/eden) multiplayer room side by side with Peanuts Local (`engine/peanuts/coop`), speaking Eden's room protocol (network version 1, ENet, default UDP port 24872) so a phone and Eden can play together over LAN, Tailscale/VPN, or public IP/domain. Licence: GPL-3.0-or-later, see [LICENSE.md](LICENSE.md).
+Local wireless for games that use `nn::ldn` and BSD datagram sockets: the phone joins an [Eden](https://git.eden-emu.dev/eden-emu/eden) multiplayer room side by side with Peanuts Local (`engine/peanuts/coop`), speaking Eden's room protocol (network version 1, ENet, default UDP port 24872) so a phone and Eden can play together over LAN, Tailscale/VPN, or public IP/domain. Licence: GPL-3.0-or-later, see [LICENSE.md](LICENSE.md). Initial C room/LDN/UDP port adapted from Peanuts Native PR #1210 by `blocker-3`.
 
 ## Side-by-side & Off by default
 
