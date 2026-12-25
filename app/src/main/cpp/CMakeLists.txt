@@ -12,6 +12,17 @@ get_filename_component(NX_REPO_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../../.. ABSO
 add_compile_options(-ffile-prefix-map=${NX_REPO_ROOT}/=)   # see above
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../host ${CMAKE_CURRENT_BINARY_DIR}/host)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../engine/peanuts/import ${CMAKE_CURRENT_BINARY_DIR}/nximport)   # the importer (libnximport.so, dev.peanuts.importer.Native)
+if(EXISTS "${NX_REPO_ROOT}/engine/peanuts/coop_eden/eden_lobby.h" AND TARGET enet)
+  add_library(nxeden SHARED
+    ${NX_REPO_ROOT}/engine/peanuts/coop_eden/eden_lobby.c
+    ${NX_REPO_ROOT}/engine/peanuts/coop_eden/eden_lobby_jni.c
+    ${NX_REPO_ROOT}/engine/peanuts/coop_eden/eden_wire.c)
+  target_include_directories(nxeden PRIVATE ${NX_REPO_ROOT}/engine/peanuts/coop_eden ${NX_REPO_ROOT}/third_party/enet/include)
+  target_compile_definitions(nxeden PRIVATE CE_NO_ZSTD=1)
+  target_compile_options(nxeden PRIVATE -O2 -g -Wall -Wextra -Wno-unused-parameter)
+  target_link_options(nxeden PRIVATE -Wl,--no-undefined)
+  target_link_libraries(nxeden PRIVATE enet log)
+endif()
 add_library(pntouch SHARED touch_try.c ${CMAKE_CURRENT_SOURCE_DIR}/../../../../engine/host/android/input_map.c)   # the host's touch code for Try without a game (TouchTry)
 target_include_directories(pntouch PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../engine/host/android)
 target_compile_options(pntouch PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter -fvisibility=hidden)

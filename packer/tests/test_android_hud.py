@@ -44,7 +44,7 @@ class Wiring(unittest.TestCase):
         self.assertRegex(sp, r'dev\.peanuts\.ui\.PanelPolish\.apply\(box\);')
         g = (NX / 'GameActivity.java').read_text()
         self.assertRegex(g, r'dev\.peanuts\.overlay\.Hud\.driver\(.*\);')
-        for f, n in (('Overlay.java', 11), ('MainActivity.java', 3), ('GameActivity.java', 3)):   # the hooks in upstream's files, and no other line
+        for f, n in (('Overlay.java', 12), ('MainActivity.java', 3), ('GameActivity.java', 3)):   # the hooks in upstream's files, and no other line
             self.assertEqual(sum('dev.peanuts.overlay.Hud' in l for l in (NX / f).read_text().splitlines()), n, f + ': a hook added or gone; change the count with the hook')
         b = (PEA / 'Bridge.java').read_text()
         self.assertIn('public static native int frameTimes(float[] out);', b)
@@ -93,7 +93,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('String[][][] all = {PILL_LINES, TABLE_LINES, CLASSIC_LINES};', s)
         self.assertIn('b.setOnClickListener(v -> { line(c, key, b.isChecked()); sync[0].run(); });', s)
         items = set(re.findall(r'"(\w+)"', re.search(r'String\[\] ITEMS = \{(.*?)\};', s)[1]))
-        self.assertEqual(len(items), 11)
+        self.assertEqual(len(items), 12)
         own = set(re.findall(r'"(\w+)", "\w+"', re.search(r'PARENT = java\.util\.Map\.of\((.*?)\);', s)[1]))
         lines = set(re.findall(r'\{"([a-z]+)", "[^"]*", "[a-z-]+"\}', s[s.index('PILL_LINES = '):s.index('lines(Context c)')]))
         self.assertEqual(lines, items | own)   # no switch without a line, no line without a switch

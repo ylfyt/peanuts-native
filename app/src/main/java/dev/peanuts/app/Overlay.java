@@ -226,6 +226,7 @@ final class Overlay {
                 s.setSpan(new ForegroundColorSpan(DOT[2]), s.length() - 3, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
         }
+        if (Prefs.overlayItem(ctx, "room") && classic) dev.peanuts.overlay.Hud.appendClassicRoom(s);   // room status in classic overlay
         return dev.peanuts.overlay.Hud.table(ctx, s, rate, fresh, level, mainCap(), batTemp, batLevel, charging, rss, memTotal, memAvail, memLow);   // every line at the overlay's one size (GameActivity.OVERLAY_SP): at 8 sp a smaller second size would no longer read   // the table style (Hud)
     }
 

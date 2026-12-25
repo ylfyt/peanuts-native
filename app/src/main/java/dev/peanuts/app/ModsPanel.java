@@ -52,6 +52,7 @@ final class ModsPanel {
         if (mods) names.add(MODS);
         if (dev.peanuts.amiibo.AmiiboTab.wanted(a, titleId)) names.add(dev.peanuts.amiibo.AmiiboTab.NAME);   // the amiibo tab for a game that uses amiibo (#582)
         if (dev.peanuts.local.LocalStart.on() || dev.peanuts.Bridge.localRoomSafe().present || dev.peanuts.play.PlayMode.online().offered()) names.add(PLAYERS);   // Peanuts Local: who is in the room (dev.peanuts.ingame.PlayersTab); from the start, not only once the game made its node
+        if (dev.peanuts.play.PlayMode.inEdenMode() && !names.contains(PLAYERS)) names.add(names.size(), PLAYERS);   // Eden Room: Players tab hosts [ Local | Room ] sub-tabs
         names.add("Controls");
         names.add("General");
         SidePanel.TAB_NAMES = names.toArray(new String[0]);
@@ -65,11 +66,39 @@ final class ModsPanel {
         return Math.min(tab, SidePanel.TAB_NAMES.length - 1);
     }
 
+    private static void playersSubTabs(Context c, LinearLayout box) {
+        boolean eden = dev.peanuts.play.PlayMode.inEdenMode();
+        android.widget.RadioGroup g = new android.widget.RadioGroup(c);
+        g.setOrientation(LinearLayout.HORIZONTAL);
+        android.widget.RadioButton local = new android.widget.RadioButton(c);
+        local.setId(View.generateViewId());
+        local.setText("Local");
+        android.widget.RadioButton room = new android.widget.RadioButton(c);
+        room.setId(View.generateViewId());
+        room.setText("Room");
+        g.addView(local);
+        g.addView(room);
+        g.check(eden ? room.getId() : local.getId());
+        android.widget.RadioButton inactive = eden ? local : room;
+        inactive.setEnabled(false);
+        inactive.setFocusable(false);
+        inactive.setClickable(false);
+        inactive.setAlpha(0.45f);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dev.peanuts.ingame.Look.dp(c, 10);
+        box.addView(g, lp);
+    }
+
     /** SidePanel.build: the Mods tab or the Players tab into box when it shows (true), and which tab shows (kept by name) */
     static boolean build(SidePanel p, Activity a, LinearLayout box, int tab) {
         String name = SidePanel.TAB_NAMES[Math.min(tab, SidePanel.TAB_NAMES.length - 1)];
         ModsTab.lastTab(a, name);
         if (dev.peanuts.amiibo.AmiiboTab.NAME.equals(name)) { ModsTab.left(); dev.peanuts.amiibo.AmiiboTab.fill(a, box, host(p, a)); return true; }   // the amiibo tab (#582)
+        if (PLAYERS.equals(name)) {
+            ModsTab.left();
+            playersSubTabs(a, box);
+            if (dev.peanuts.play.PlayMode.inEdenMode()) { dev.peanuts.eden.EdenRoomTab.fill(a, box, v -> style(a, v)); return true; }
+        }
         if (PLAYERS.equals(name)) { ModsTab.left(); dev.peanuts.ingame.PlayersTab.fill(a, box, v -> style(a, v), device -> InGamePanel.keys(a, device), dev.peanuts.ingame.OnlineCard.CARD); return true; }
         if (!MODS.equals(name) && !CHEATS.equals(name)) { ModsTab.left(); return InGamePeanuts.build(a, box, name); }
         ModsTab.fill(a, box, new ModsTab.Host() {

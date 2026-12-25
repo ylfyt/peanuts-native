@@ -1,0 +1,74 @@
+"""Side-by-side Eden Room multiplayer: pure-JVM self-checks (config, lobby state, public rooms, recents) and host/launcher wiring."""
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / 'app/src'
+EDEN = APP / 'main/java/dev/peanuts/eden'
+TEST = APP / 'jvmtest/java/dev/peanuts/eden'
+
+
+def src(p):
+    return p.read_text(encoding='utf-8')
+
+
+class Wiring(unittest.TestCase):
+    def test_manifest_and_backup_rules(self):
+        m = src(APP / 'main/AndroidManifest.xml')
+        self.assertIn('android:name="dev.peanuts.eden.EdenRoomService"', m)
+        self.assertIn('android:exported="false" android:stopWithTask="true"', m)
+        b = src(APP / 'main/res/xml/data_extraction_rules.xml')
+        self.assertEqual(b.count('<exclude domain="file" path="eden" />'), 2)
+
+    def test_password_redacted_in_run_log(self):
+        c = src(APP / 'main/cpp/nxlaunch.c')
+        self.assertIn('!strcmp(k, "DM_EDEN_PASS")', c)
+
+    def test_host_dispatch_and_cmake_option(self):
+        h = src(ROOT / 'engine/host/hle_coop.c')
+        self.assertIn('coop_node *n = atomic_load(&g_node_made);\n    return is_eden() ? NULL : n;', h)
+        self.assertIn('coop_node *n = dm_coop_node();\n    if (!n || !is_eden()) return 0;', h)
+        cm = src(ROOT / 'app/host/CMakeLists.txt')
+        self.assertIn('option(NX_COOP_EDEN ', cm)
+
+    def test_hud_skips_room_on_minimal_preset(self):
+        h = src(APP / 'main/java/dev/peanuts/overlay/Hud.java')
+        self.assertEqual(h.count('!"minimal".equals(preset(p)) && item(c, "room")'), 2)
+
+    def test_ingame_players_tab_keeps_local_untouched(self):
+        mp = src(APP / 'main/java/dev/peanuts/app/ModsPanel.java')
+        self.assertIn('EdenRoomTab.fill(a, box, v -> style(a, v))', mp)
+        pm = src(APP / 'main/java/dev/peanuts/play/PlayMode.java')
+        self.assertIn('public static boolean inEdenMode()', pm)
+
+
+@unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
+class Jvm(unittest.TestCase):
+    def test_eden_jvm_suites(self):
+        srcs = [
+            APP / 'main/java/dev/peanuts/ctl/Json.java',
+            EDEN / 'EdenRoomConfig.java',
+            EDEN / 'EdenLobbyState.java',
+            EDEN / 'EdenPublicRoom.java',
+            EDEN / 'EdenPublicLobbyFetch.java',
+            EDEN / 'EdenRecentRooms.java',
+            TEST / 'EdenRoomConfigJvmTest.java',
+            TEST / 'EdenLobbyStateJvmTest.java',
+            TEST / 'EdenPublicRoomJvmTest.java',
+            TEST / 'EdenRecentRoomsJvmTest.java',
+        ]
+        with tempfile.TemporaryDirectory() as t:
+            c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', t] + [str(s) for s in srcs],
+                               capture_output=True, text=True)
+            self.assertEqual(c.returncode, 0, c.stderr)
+            for name in ('EdenRoomConfigJvmTest', 'EdenLobbyStateJvmTest', 'EdenPublicRoomJvmTest', 'EdenRecentRoomsJvmTest'):
+                r = subprocess.run(['java', '-ea', '-cp', t, f'dev.peanuts.eden.{name}'], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 0, f'{name}: {r.stderr}')
+                self.assertEqual(r.stdout.strip(), 'ok', name)
+
+
+if __name__ == '__main__':
+    unittest.main()

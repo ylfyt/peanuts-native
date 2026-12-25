@@ -1,5 +1,6 @@
 // Peanuts Local: the room's state up to the app and the host's kick (peanuts_local.h). Read from the co-op node of hle_coop.c; nothing here runs without one.
 #include "peanuts_local.h"
+#define HLE_COOP_NO_MACROS
 #include "hle_coop.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -116,11 +117,17 @@ static int local_hosts(coop_node *n, const char *spec) {
     return coop_disc_set(n, names, ips, ports, k);
 }
 
-// dm_coop_node_made, never dm_coop_node: the app may ask before the start's environment holds DM_COOP (the room beacon's first poll, the game's
-// notification), and making the node then would leave the whole run without one
-size_t nxhost_peanuts_local_room(char *out, size_t cap) { return local_room(dm_coop_node_made(), out, cap); }
-int nxhost_peanuts_local_kick(int node) { return local_kick(dm_coop_node_made(), node); }
-int nxhost_peanuts_local_hosts(const char *spec) { return local_hosts(dm_coop_node_made(), spec); }
+// dm_coop_local_node_made (never dm_coop_node): returns NULL in Eden mode so Peanuts Local never reads coop_int.h offsets from an Eden node
+static coop_node *local_node(void) {
+#if NX_COOP_EDEN
+    return dm_coop_local_node_made();
+#else
+    return dm_coop_node_made();
+#endif
+}
+size_t nxhost_peanuts_local_room(char *out, size_t cap) { return local_room(local_node(), out, cap); }
+int nxhost_peanuts_local_kick(int node) { return local_kick(local_node(), node); }
+int nxhost_peanuts_local_hosts(const char *spec) { return local_hosts(local_node(), spec); }
 #else
 // Built without the co-op module (NX_COOP_VENDOR=0): there is never a node
 size_t nxhost_peanuts_local_room(char *out, size_t cap) { if (cap) out[0] = 0; return 0; }

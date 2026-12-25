@@ -682,12 +682,14 @@ public final class BottomPanel extends Presentation {
         cardSecond.setVisibility(k.second != null ? View.VISIBLE : View.GONE);
         if (k.second != null) cardSecond.setText(k.secondLabel);
         boolean together = k.together != null;
+        boolean edenOn = dev.peanuts.eden.EdenRoomService.current().isSessionOpen();
         cardTogether.setVisibility(together ? View.VISIBLE : View.GONE);
+        cardTogether.setEnabled(!edenOn);
         ViewGroup.LayoutParams tile = cardTile.getLayoutParams();
         int side = PUi.dp(c, together && small ? 72 : coverDp);
         if (tile.width != side) { tile.width = side; tile.height = side; cardTile.setLayoutParams(tile); }
-        setLine(cardTogetherLine, cardTogetherLine, together ? PlayTogetherCard.line(dev.peanuts.local.LdnGames.tested(k.titleId)) : null);
-        setLine(cardNearby, cardNearby, together ? CardRooms.line(k.titleId) : null);
+        setLine(cardTogetherLine, cardTogetherLine, together ? (edenOn ? "Disconnect Eden Room to use Peanuts Local" : PlayTogetherCard.line(dev.peanuts.local.LdnGames.tested(k.titleId))) : null);
+        setLine(cardNearby, cardNearby, together && !edenOn ? CardRooms.line(k.titleId) : null);
     }
 
     /** A cover's art landed after its card showed */

@@ -94,6 +94,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
     private boolean routeReady;
 
     private dev.peanuts.ui.GameControls.Host controlsHost;   // this screen's controls (GameControls.clear)
+    private dev.peanuts.eden.EdenInGameOverlay edenOverlay;   // Eden Room SetGameInfo + Overlay Room feed
     private android.content.BroadcastReceiver peanutsCtl;   // the adb control's live game commands (dev.peanuts.ctl.GameLink)
     private final dev.peanuts.display.RotationWatch rotationWatch = new dev.peanuts.display.RotationWatch(this, ui, Native::motionRotation);   // the display rotation the host maps the phone's motion sensors with, every turn (#811)
 
@@ -146,6 +147,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
             int top = b + ((FrameLayout.LayoutParams) tag.getLayoutParams()).topMargin;
             if (lp.topMargin != top) { lp.topMargin = top; overlay.post(overlay::requestLayout); }
         });
+        edenOverlay = dev.peanuts.eden.EdenInGameOverlay.attach(this, id, getIntent().getStringExtra("name"));
         fps = overlayText(Gravity.TOP | Gravity.END, 0.85f);
         root.addView(fps, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END));
         // The same two blocks for the host's present, which draws them into the game's images (Overlay.Block): the views show only when it does not
@@ -1045,6 +1047,14 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
         File files = getExternalFilesDir(null);
         try {
             Pack pack = Pack.read(packDir);
+            if (edenOverlay != null) {
+                try {
+                    long gv = Long.parseLong(pack.gameVersion(game));
+                    Profile prof = Profile.of(id);
+                    String d = prof == null ? null : prof.display(gv);
+                    if (d != null && !d.isEmpty()) edenOverlay.setGameVersion(d);
+                } catch (NumberFormatException ignored) {}
+            }
             String romfs = pack.romfsPath(game);   // a folder's RomFS folder, or <file>.nup:<selector>/romfs (NUP.md)
             if (romfs == null) throw new IOException(Nup.isNup(game) ? game.getName() + " has no " + pack.romfsSelector() + " with a RomFS" : "no RomFS in " + game);
             if (readinessHold(id, pack)) return;   // after the pack's own checks (a missing pack says so first), before the save is locked or anything is written (pack build)
@@ -1401,6 +1411,7 @@ public final class GameActivity extends Activity implements SurfaceHolder.Callba
      */
     @Override protected void onDestroy() {
         dev.peanuts.ui.GameControls.clear(controlsHost);   // no game, no controls on the stats page (unless a newer screen of the game set its own)
+        if (edenOverlay != null) { edenOverlay.detach(); edenOverlay = null; }
         dev.peanuts.ctl.GameLink.unregister(this, peanutsCtl);
         peanutsCtl = null;
         runningDisplayMode.clear(this);   // release this game window's display request

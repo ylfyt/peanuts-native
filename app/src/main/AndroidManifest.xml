@@ -40,6 +40,14 @@
         <service android:name="dev.peanuts.app.SiteUpload" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />   <!-- the only sender of reports to peanuts-native.dev (BuildConfig.NX_SITE_LINK; its outbox in files/site) -->
         <service android:name="dev.peanuts.app.SiteReports" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />   <!-- Report updates: the daily check of My reports (BuildConfig.NX_SITE_LINK, off until the player turns it on) -->
         <service android:name="dev.peanuts.GameHold" android:exported="false" android:process=":game" android:foregroundServiceType="mediaPlayback" />   <!-- keeps the game's process in the foreground group while the Thor's lid is closed -->
+        <service android:name="dev.peanuts.eden.EdenRoomService" android:exported="false" android:stopWithTask="true" />   <!-- Eden Room lobby + AF_UNIX relay (stops when app is closed) -->
+        <activity
+            android:name="dev.peanuts.eden.EdenLobbyActivity"
+            android:label="Eden Room"
+            android:exported="false"
+            android:theme="@style/Theme.Peanuts"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
         <provider android:name="dev.peanuts.online.NextendoProvider" android:authorities="${applicationId}.nextendo" android:exported="false" />   <!-- an online game's beats to Nextendo, made in the launcher's process where the account lives (dev.peanuts.online.OnlineBeat) -->
         <activity android:name="dev.peanuts.companion.CompanionScreen" android:exported="false" android:process=":game" android:taskAffinity="dev.peanuts.companion" android:launchMode="singleInstance" android:excludeFromRecents="true" android:noHistory="true" android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density" />   <!-- the companion on the built-in display while Swap screens moved the game (dev.peanuts.screens.Screens, #131) -->
         <activity android:name="dev.peanuts.mii.MiiActivity" android:label="Peanuts Miis" android:exported="false" android:theme="@style/Theme.Peanuts" />   <!-- the player's own Miis (Settings › Miis) -->

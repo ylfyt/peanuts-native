@@ -22,12 +22,12 @@ public final class HudSettings {
     private HudSettings() {}
 
     /** Every item a preset sets (Prefs.overlayItem); all on by default */
-    static final String[] ITEMS = {"fps", "throttle", "gpu", "cpu", "battery", "soc", "graph", "driver", "tag", "memory", "power"};
+    static final String[] ITEMS = {"fps", "throttle", "gpu", "cpu", "battery", "soc", "graph", "driver", "tag", "memory", "power", "room"};
 
     /** The preset the row names before the player picked one: every item is on until then (Prefs.overlayItem and Hud.item default to true), which is Full */
     static final String DEFAULT_PRESET = "full";
     static final String[] MINIMAL = {"fps", "graph"};
-    static final String[] NORMAL = {"fps", "graph", "throttle", "soc", "battery", "driver", "tag", "power"};
+    static final String[] NORMAL = {"fps", "graph", "throttle", "soc", "battery", "driver", "tag", "power", "room"};
 
     /**
      * The table's rows for each preset, for testing and reviews: Minimal the frame rate and its graph (a clean recording), Normal adds how smooth it is (1% low,
@@ -127,12 +127,12 @@ public final class HudSettings {
 
     /** Every line each style can show, in its order: key, name, icon (pi_<name>) */
     private static final String[][] PILL_LINES = {{"fps", "Frame rate", "gauge"}, {"graph", "Frame time graph", "pie"}, {"low", "1% low", "aim"}, {"soc", "Temperature", "temp"}, {"battery", "Battery", "battery"},
-            {"power", "Power", "usb"}, {"ram", "Memory in use", "memory"}, {"tag", "Build tag", "info"}};
+            {"power", "Power", "usb"}, {"ram", "Memory in use", "memory"}, {"room", "Room", "users"}, {"tag", "Build tag", "info"}};
     private static final String[][] TABLE_LINES = {{"fps", "Frame rate", "gauge"}, {"graph", "Frame time graph", "pie"}, {"fg", "Frame generation", "frame-gen"}, {"low", "1% low", "aim"}, {"frame", "Frame time", "timing"},
             {"gpu", "GPU load and clock", "gpu"}, {"cpu", "CPU clock", "cpu"}, {"soc", "Temperature", "temp"}, {"power", "Power", "usb"}, {"battery", "Battery", "battery"}, {"gamemem", "Memory of the game", "game"},
-            {"ram", "Memory in use", "memory"}, {"driver", "GPU driver", "driver"}, {"tag", "Build tag", "info"}};
+            {"ram", "Memory in use", "memory"}, {"room", "Room", "users"}, {"driver", "GPU driver", "driver"}, {"tag", "Build tag", "info"}};
     private static final String[][] CLASSIC_LINES = {{"throttle", "Heat dot", "temp"}, {"fps", "Frame rate and frame time", "gauge"}, {"gpu", "GPU load and clock", "gpu"}, {"cpu", "CPU clocks", "cpu"},
-            {"soc", "Temperature", "temp"}, {"battery", "Battery", "battery"}, {"power", "Power, beside the battery", "usb"}, {"memory", "Memory", "memory"}, {"tag", "Build tag", "info"}};
+            {"soc", "Temperature", "temp"}, {"battery", "Battery", "battery"}, {"power", "Power, beside the battery", "usb"}, {"memory", "Memory", "memory"}, {"room", "Room", "users"}, {"tag", "Build tag", "info"}};
 
     /** The lines Custom chooses from in the style that is on */
     public static String[][] lines(Context c) { int s = style(c); return s == 0 ? PILL_LINES : s == 1 ? TABLE_LINES : CLASSIC_LINES; }

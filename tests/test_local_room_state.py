@@ -24,8 +24,9 @@ class Wiring(unittest.TestCase):
     def test_reading_the_room_never_makes_the_node(self):
         # the app may ask before the start's environment holds DM_COOP; dm_coop_node()'s pthread_once would then leave the run without a node
         c = (REPO / 'engine/peanuts/peanuts_local.c').read_text(encoding='utf-8')
-        self.assertIn('local_room(dm_coop_node_made(), out, cap)', c)
-        self.assertIn('local_kick(dm_coop_node_made(), node)', c)
+        self.assertIn('local_room(local_node(), out, cap)', c)
+        self.assertIn('local_kick(local_node(), node)', c)
+        self.assertIn('dm_coop_local_node_made()', c)
         self.assertNotRegex(c, r'dm_coop_node\(\)')
         h = (REPO / 'engine/host/hle_coop.c').read_text(encoding='utf-8')
         self.assertIn('atomic_store(&g_node_made, g_node);', h)
