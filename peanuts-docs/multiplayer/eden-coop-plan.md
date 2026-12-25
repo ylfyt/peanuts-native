@@ -1,6 +1,6 @@
 # Plan: Side-by-Side Eden Room Multiplayer in `peanuts-native`
 
-- **Branch:** `feat/eden-coop` (branched from `main` at `a5ff1590`)
+- **Branch:** `feat/eden-coop-0.2.3` (ported from `feat/eden-coop` `31882ac4` onto Peanuts Native `v0.2.3-1` at `7e40b770`)
 - **Reference source:** Local branch `pr-1210-coop-eden` (`e6a5bf71`)
 
 ---
@@ -12,9 +12,9 @@
   - Accept **any valid unicast IPv4 address** (LAN, Tailscale `100.64.0.0/10`, WireGuard, ZeroTier, public internet IPs) and **domain names** (e.g., `play.example.com`), resolved asynchronously on the native ENet network thread so it never triggers Android's `NetworkOnMainThreadException`.
   - No `DM_EDEN_INTERNET` gate or Tailscale block — only reject unusable addresses (`0.0.0.0`, `255.255.255.255`, multicast `224.0.0.0/4`).
 - **Hard constraint — Strictly additive new feature (zero replacement of Peanuts Local):**
-  - Keep `dm/peanuts/coop/` and `dev/peanuts/local/` **100% untouched** (zero edits).
+  - Keep `engine/peanuts/coop/` and `app/src/main/java/dev/peanuts/local/` **100% untouched** (zero edits).
   - **Peanuts Local** tile, Play Together (`Host a room` / `Join a room`), room codes, mDNS discovery, and `LocalStart` stay completely intact.
-  - **Eden Room** is a separate, opt-in feature (off by default). When `Off`, runtime behavior, `nn::ldn`, `nn::socket`, `nn::nifm`, and Peanuts Local remain 100% identical to stock `v0.2.1`.
+  - **Eden Room** is a separate, opt-in feature (off by default). When `Off`, runtime behavior, `nn::ldn`, `nn::socket`, `nn::nifm`, and Peanuts Local remain 100% identical to stock `v0.2.3`.
   - **Explicit launch precedence:** Even if Eden Room is active globally, explicitly starting from **Peanuts Local → Play Together → Start game** (a fresh, matching-`titleId` armed `files/local/armed`) still uses **Peanuts Local** for that launch.
 
 ---
@@ -27,29 +27,29 @@ flowchart TD
     UI -->|"Eden Room = Off<br/>OR fresh matching Peanuts Local armed"| PL["LocalStart.java (Peanuts Local - untouched)<br/>DM_COOP=auto / join:..."]
     UI -->|"Eden Room = Join (files/eden/room.txt)<br/>(and not armed via Peanuts Local)"| ED["EdenRoom.java (New feature)<br/>DM_EDEN_ROOM=&lt;ip|domain&gt;[:port]<br/>DM_EDEN_NICK / DM_EDEN_PASS / DM_UID"]
 
-    PL --> HLE["dm/host/hle_coop.c (Dispatch Layer)"]
+    PL --> HLE["engine/host/hle_coop.c (Dispatch Layer)"]
     ED --> HLE
 
-    HLE -->|"default (DM_COOP)"| COOP["dm/peanuts/coop/<br/>(Peanuts Local - untouched)<br/>FreeBSD errno -> bsd_to_linux()"]
-    HLE -->|"DM_EDEN_ROOM set"| EDEN["dm/peanuts/coop_eden/ + ENet 1.3.18<br/>(Eden Room client - coop_eden_* symbols)<br/>Linux errno direct + nifm room IP"]
+    HLE -->|"default (DM_COOP)"| COOP["engine/peanuts/coop/<br/>(Peanuts Local - untouched)<br/>FreeBSD errno -> bsd_to_linux()"]
+    HLE -->|"DM_EDEN_ROOM set"| EDEN["engine/peanuts/coop_eden/ + ENet 1.3.18<br/>(Eden Room client - coop_eden_* symbols)<br/>Linux errno direct + nifm room IP"]
 
-    HLE -->|"dm_coop_local_node_made()"| LOCAL["dm/peanuts/peanuts_local.c<br/>(NULL in Eden mode)"]
+    HLE -->|"dm_coop_local_node_made()"| LOCAL["engine/peanuts/peanuts_local.c<br/>(NULL in Eden mode)"]
 ```
 
 ---
 
 ## 3. Detailed Work Breakdown
 
-### Phase 1: Native Eden Co-op Client Module (`dm/third_party/enet/` & `dm/peanuts/coop_eden/`) — ✅ Done (v1)
-1. **Vendor ENet 1.3.18** from `pr-1210-coop-eden` into `dm/third_party/enet/` (MIT license; add notice to `android/NOTICE.md` and `dm/third_party/README.md`).
-2. **Import `dm/peanuts/coop_eden/`** (`coop_eden.h`, `coop_ldn.c`, `coop_vnet.c`, `eden_room.c`, `eden_wire.c`, `README.md`, `LICENSE.md`, `COPYING`, plus `tests/t_coop_eden.c` and `tests/eden_server.c`) from `pr-1210-coop-eden`.
-   - **Join-only v1:** Keep `eden_server.c` under `dm/peanuts/coop_eden/tests/` (compiled only into the `t_coop_eden` loopback unit test, **not** linked into Android's `libnxhost.so`), avoiding ~180 lines of dead server socket code and `ENET_HOST_ANY` bind in the APK until Phase 2.
-3. **Symbol isolation (coexistence with `dm/peanuts/coop/`):**
-   - Rename `dm/peanuts/coop_eden/coop.h` -> `dm/peanuts/coop_eden/coop_eden_api.h` (so `#include "coop.h"` always resolves to `dm/peanuts/coop/coop.h`).
+### Phase 1: Native Eden Co-op Client Module (`third_party/enet/` & `engine/peanuts/coop_eden/`) — ✅ Done (v1)
+1. **Vendor ENet 1.3.18** from `pr-1210-coop-eden` into `third_party/enet/` (MIT license; add notice to `app/NOTICE.md` and `third_party/README.md`).
+2. **Import `engine/peanuts/coop_eden/`** (`coop_eden.h`, `coop_ldn.c`, `coop_vnet.c`, `eden_room.c`, `eden_wire.c`, `README.md`, `LICENSE.md`, `COPYING`, plus `tests/t_coop_eden.c` and `tests/eden_server.c`) from `pr-1210-coop-eden`.
+   - **Join-only v1:** Keep `eden_server.c` under `engine/peanuts/coop_eden/tests/` (compiled only into the `t_coop_eden` loopback unit test, **not** linked into Android's `libnxhost.so`), avoiding ~180 lines of dead server socket code and `ENET_HOST_ANY` bind in the APK until Phase 6.
+3. **Symbol isolation (coexistence with `engine/peanuts/coop/`):**
+   - Rename `engine/peanuts/coop_eden/coop.h` -> `engine/peanuts/coop_eden/coop_eden_api.h` (so `#include "coop.h"` always resolves to `engine/peanuts/coop/coop.h`).
    - Prefix all exported types, constants, and functions with `coop_eden_*` / `COOP_EDEN_*`:
      - `coop_eden_node`, `coop_eden_hooks`, `coop_eden_pollfd`, `COOP_EDEN_FD_MAX` (`64`)
      - `coop_eden_env_node`, `coop_eden_ldn_*`, `coop_eden_vnet_*`
-   - Align `coop_eden_ldn_add_accept_filter(coop_eden_node *n, const uint8_t mac[6])` to take `const uint8_t mac[6]` (matching `dm/peanuts/coop/coop.h:157`).
+   - Align `coop_eden_ldn_add_accept_filter(coop_eden_node *n, const uint8_t mac[6])` to take `const uint8_t mac[6]` (matching `engine/peanuts/coop/coop.h`).
 4. **Dedicated `DM_EDEN_*` env vars, all unicast IPs & domain resolution in `eden_room.c`:**
    - Read dedicated `DM_EDEN_*` variables (`DM_EDEN_ROOM=<host>[:port]` — stripping optional leading `join:`, default port `24872` — plus `DM_EDEN_NICK` and `DM_EDEN_PASS`) instead of overloading `DM_COOP` / `DM_COOP_ROOM` (no `DM_EDEN_ROOM_NAME` or `DM_EDEN_SLOTS` in Join-only v1).
    - Remove the `lan_address()` / `DM_COOP_INTERNET` restriction so LAN, Tailscale (`100.*`), VPNs, and public IPs all connect directly without blocking.
@@ -58,46 +58,46 @@ flowchart TD
    - On resolution failure, log once (`[RED] room: could not resolve %s`, deduplicated via `n->error`) instead of retrying silently; reject unusable resolved IPv4s (`0.0.0.0`, `255.255.255.255`, multicast `224.0.0.0/4`).
 5. **Audit `coop_ldn.c`, `coop_vnet.c` & `eden_room.c` (lessons from PR `#1210` review):**
    - Audit `ldn_on_packet` (`SyncNetwork`, `Scan`, `Connect`, `Disconnect`) and `on_room_information` for Phone-joins-Eden-host before device testing.
-   - Keep `O_NONBLOCK` (`0x800` and `4`) handled inside `coop_eden/coop_vnet.c` — do **not** alter `SK_O_NONBLOCK` in `dm/host/hle_net.c`.
+   - Keep `O_NONBLOCK` (`0x800` and `4`) handled inside `coop_eden/coop_vnet.c` — do **not** alter `SK_O_NONBLOCK` in `engine/host/hle_net.c`.
    - Keep `DM_UID` working in Eden mode (`dm_coop_env_uid` parses `DM_UID` whenever `DM_EDEN_ROOM` or `DM_COOP` is active) so two Peanuts devices joining the same Eden room get distinct `nn::account::Uid` play-history keys.
 
 ---
 
-### Phase 2: Host Dispatch Layer (`dm/host/`, `dm/peanuts/peanuts_local.c` & `nxlaunch.c`) — ✅ Done (v1)
-1. **`dm/host/hle_coop.h` & `dm/host/hle_coop.c`:**
-   - Activate Eden backend when `DM_EDEN_ROOM` is set (and not empty/`"off"`/`"0"`); otherwise fall through to existing `DM_COOP` (`dm/peanuts/coop`), keeping `DM_COOP*` 100% unchanged.
-   - Instantiate `coop_eden_env_node(&eh)` passing `c_game` hook using `DM_GAME_NAME` and `DM_GAME_PROGRAM_ID` (works in both per-title builds and generic host via `dm/peanuts/profile/game_profile_generic.h`).
+### Phase 2: Host Dispatch Layer (`engine/host/`, `engine/peanuts/peanuts_local.c` & `nxlaunch.c`) — ✅ Done (v1)
+1. **`engine/host/hle_coop.h` & `engine/host/hle_coop.c`:**
+   - Activate Eden backend when `DM_EDEN_ROOM` is set (and not empty/`"off"`/`"0"`); otherwise fall through to existing `DM_COOP` (`engine/peanuts/coop`), keeping `DM_COOP*` 100% unchanged.
+   - Instantiate `coop_eden_env_node(&eh)` passing `c_game` hook using `DM_GAME_NAME` and `DM_GAME_PROGRAM_ID` (works in both per-title builds and generic host via `engine/peanuts/profile/game_profile_generic.h`).
    - Add thin `dm_coop_ldn_*`, `dm_coop_vnet_*`, and `dm_coop_env_uid` dispatch functions in `hle_coop.c` (with macro aliases in `hle_coop.h` when `NX_COOP_EDEN` is enabled) so callers in `hle_net.c`, `hle_offline.c`, `hle_friends.c`, `hle_misc.c`, and `pn_net.c` route automatically.
    - In `dm_coop_ret(int64_t r)`: skip `bsd_to_linux()` in Eden mode (since `coop_eden` already returns Linux errnos).
    - Expose `dm_coop_is_eden()` and `dm_coop_room_ip(uint32_t *ip, uint32_t *mask)` (returns `1` only in Eden mode when `coop_eden_ldn_ipv4()` succeeds, outputting network-order IPv4 and `/24` mask).
-   - Expose `dm_coop_local_node_made()` (returns the `dm/peanuts/coop` `coop_node *` only when NOT in Eden mode; `NULL` in Eden mode).
+   - Expose `dm_coop_local_node_made()` (returns the `engine/peanuts/coop` `coop_node *` only when NOT in Eden mode; `NULL` in Eden mode).
    - Set `DM_COOP_FD_MAX` to `64` when `NX_COOP_EDEN` is enabled (matching `COOP_EDEN_FD_MAX`, preventing `dm_sk_select` buffer truncation and macro redefinition warnings).
-2. **`dm/host/hle_net.c` & `dm/host/hle_offline.c`:**
+2. **`engine/host/hle_net.c` & `engine/host/hle_offline.c`:**
    - Keep `nn::nifm::IsNetworkAvailable` gated on `SetLocalNetworkMode` (already on `main`) and leave `SK_O_NONBLOCK` untouched.
    - In `nn::nifm::GetCurrentPrimaryIpAddress` (`h_nifm_GetIp`, `h_nifm_GetIp10`) and `nn::nifm::GetCurrentIpConfigInfo` (`h_nifm_IpCfg`, `h_nifm_IpCfg10`): answer with `dm_coop_room_ip()` when active (Eden mode only; Peanuts Local and offline keep `RES_FAIL`).
-3. **`dm/peanuts/peanuts_local.c`:**
+3. **`engine/peanuts/peanuts_local.c`:**
    - Switch `nxhost_peanuts_local_{room,kick,hosts}` from `dm_coop_node_made()` to `dm_coop_local_node_made()` so it safely returns empty / disabled in Eden mode instead of reading `coop_int.h` offsets from a `coop_eden_node *`.
-4. **`android/app/src/main/cpp/nxlaunch.c`:**
+4. **`app/src/main/cpp/nxlaunch.c`:**
    - Redact `DM_EDEN_PASS` in `log_env()` as `"(hidden)"` (same line as `PN_NEXTENDO_`), preventing the Eden room password from leaking into run logs.
 
 ---
 
 ### Phase 3: Build System & Switch Tables — ✅ Done (v1)
-1. **`android/host/CMakeLists.txt`:**
-   - Auto-enable `NX_COOP_EDEN=1` when `${ROOT}/dm/peanuts/coop_eden/coop_eden.h` exists (matching the existing `NX_COOP_VENDOR` pattern; no extra CMake option).
-   - Build static library `enet` from `dm/third_party/enet/*.c` (`-O2 -w -fvisibility=hidden`, `-DHAS_SOCKLEN_T -DHAS_FCNTL -DHAS_POLL -DHAS_GETADDRINFO -DHAS_GETNAMEINFO -DHAS_INET_PTON -DHAS_INET_NTOP -DHAS_MSGHDR_FLAGS`).
-   - Append client-only sources `dm/peanuts/coop_eden/{coop_ldn,coop_vnet,eden_room,eden_wire}.c` to `HOST_C` (leaving `tests/eden_server.c` out of `libnxhost.so`).
-   - Add `${ROOT}/dm/peanuts/coop_eden` and `${TP}/enet/include` include dirs, `-DNX_COOP_EDEN=1`, and link `enet` in both `nxhost_add` and `nxhost_add_generic`.
+1. **`app/host/CMakeLists.txt`:**
+   - Add `option(NX_COOP_EDEN ... ON)` and enable `NX_COOP_EDEN=1` when on and `${ROOT}/engine/peanuts/coop_eden/coop_eden.h` + `${TP}/enet/include/enet/enet.h` exist (`-DNX_COOP_EDEN=OFF` excludes GPL Eden code and `enet`).
+   - Build static library `enet` from `third_party/enet/*.c` (`-O2 -w -fvisibility=hidden`, `-DHAS_SOCKLEN_T -DHAS_FCNTL -DHAS_POLL -DHAS_GETADDRINFO -DHAS_GETNAMEINFO -DHAS_INET_PTON -DHAS_INET_NTOP -DHAS_MSGHDR_FLAGS`).
+   - Append client-only sources `engine/peanuts/coop_eden/{coop_ldn,coop_vnet,eden_room,eden_wire}.c` to `HOST_C` (leaving `tests/eden_server.c` out of `libnxhost.so`).
+   - Add `${ROOT}/engine/peanuts/coop_eden` and `${TP}/enet/include` include dirs, `-DNX_COOP_EDEN=1`, and link `enet` in both `nxhost_add` and `nxhost_add_generic`.
 2. **Switch metadata (`peanuts-docs/reference/env_switches.tsv` & `peanuts-docs/reference/advanced_settings.tsv`):**
    - Add `DM_EDEN_ROOM`, `DM_EDEN_NICK`, and `DM_EDEN_PASS` with class **`internal`** (matching `DM_UID`) so `BuildConfig.NX_ENV_SWITCHES` recognizes them without unknown-switch warnings and `DM_EDEN_PASS` is never exposed in Settings › Advanced or `[adv]` logs.
-   - Verify with `dm/tools/env_switches.py --check` and `dm/tools/advanced_switches.py --check`.
-3. **`android/NOTICE.md`:**
+   - Verify with `packer/env_switches.py --check` and `packer/advanced_switches.py --check`.
+3. **`app/NOTICE.md`:**
    - Add ENet (MIT) and `coop_eden` (GPL-3.0-or-later) attribution entries.
 
 ---
 
 ### Phase 4: Android Launcher UI & Launch Wiring (Global Settings + Library Button, Join-Only Minimal v1) — ✅ Done (v1)
-1. **New config + UI package (`android/app/src/main/java/dev/peanuts/eden/`):**
+1. **New config + UI package (`app/src/main/java/dev/peanuts/eden/`):**
    - `EdenRoomConfig.java` (pure Java, no Android imports, JVM-testable):
      - Validates **Host** (any valid unicast IPv4 — LAN, Tailscale `100.*`, VPN, public IP — or domain name), **Port** (`1–65535`, default `24872`), **Username** (`4–20` chars of `A-Z a-z 0-9 space . _ -`, blank = auto `Peanuts-XXXX`), and **Password** (optional).
      - Serializes/parses a simple key=value file (`files/eden/room.txt`), avoiding Android's multi-process `SharedPreferences` caching bug between the launcher process and `:game`.
@@ -134,16 +134,16 @@ Goal: Match Eden's lobby workflow — connect to an Eden room directly from the 
    - Expose a local abstract Unix domain socket (`\0peanuts-eden-<appId>`) verified via `SO_PEERCRED` (`cred.uid == getuid()`) so only this app's `:game` process can attach. Liveness marker `files/eden/ipc` stores `<pid>\n<socket_name>` verified via `/proc/<pid>` without touching the data socket.
    - Forward raw Eden wire frames (`[uint32_t be_len][payload]`: `CE_ID_JOIN_SUCCESS`, `CE_ID_ROOM_INFORMATION`, `CE_ID_LDN_PACKET`, `CE_ID_PROXY_PACKET`) over `AF_UNIX` using a single multi-fd `poll()` across ENet + IPC sockets (`< 0.1ms` wakeup).
 2. **Native Persistent Lobby Library (`libnxeden.so`) & `:game` IPC Transport (Zero New Env Switches):**
-   - Added `dm/peanuts/coop_eden/eden_lobby.h`, `eden_lobby.c`, and `eden_lobby_jni.c`, built as `libnxeden.so` in `android/app/src/main/cpp/CMakeLists.txt` and whitelisted in `android/app/build.gradle` (`-DCE_NO_ZSTD=1`, linked against static `enet` + `log`, 16 KB page aligned).
-   - Reused existing **`DM_EDEN_ROOM=ipc:<abstract_socket>`** in `dm/peanuts/coop_eden/eden_room.c` (zero new env switches; `eden_room.c` stays lazy-initialized so single-player games remain untouched).
+   - Added `engine/peanuts/coop_eden/eden_lobby.h`, `eden_lobby.c`, and `eden_lobby_jni.c`, built as `libnxeden.so` in `app/src/main/cpp/CMakeLists.txt` and whitelisted in `app/build.gradle` (`-DCE_NO_ZSTD=1`, linked against static `enet` + `log`, 16 KB page aligned).
+   - Reused existing **`DM_EDEN_ROOM=ipc:<abstract_socket>`** in `engine/peanuts/coop_eden/eden_room.c` (zero new env switches; `eden_room.c` stays lazy-initialized so single-player games remain untouched).
 3. **Android Lobby & Chat UI (`EdenLobbyActivity`, Replaces v1 Modal):**
-   - Full-screen `dev.peanuts.eden.EdenLobbyActivity` (`Theme.Banana`, `adjustResize`, 540 dp capped Connect card on tablets):
+   - Full-screen `dev.peanuts.eden.EdenLobbyActivity` (`Theme.Peanuts`, `adjustResize`, 540 dp capped Connect card on tablets):
      - **Disconnected / Error view:** 4-field Connect form (pre-filled from `files/eden/room.txt`), inline server error banner, and **Connect** button.
      - **Connected / Reconnecting view:** Top bar with **Back** (stays connected in background), room name + slot count, and **Disconnect** button; landscape 2-column split (Players list showing nickname + current game / `"In lobby"` with virtual IP hidden; live Chat log + Send bar) and portrait tabbed Chat / Players view.
    - **Library Header Button (`MainActivity.headerButtons()`):** Icon-only when off; shows compact count badge (`2/8`, `…`, `!`) without `"Eden"` text when active; tapping opens the active Lobby directly.
 4. **Built-in Overlay `"Room"` Item & Disabled Peanuts Local Controls:**
-   - Added `{"room", "Room"}` to `Overlay.ITEMS` & `HudSettings.LABELS` (and `NORMAL` preset) plus multiplayer `IconSpan.ROOM` in `Hud.java`: Pill shows `[multiplayer icon] 2/8`, Table shows `Room | 2/8`, Classic shows `Room 2/8` (green/amber/red; automatically hidden when not in a room, zero extra Android view over `SurfaceView`).
-   - While connected to an Eden Room, Peanuts Local UI controls remain visible and disabled (greyed out): `GamePage` tile, `BottomPanel` Play Together button, and in-game sidebar `Players` rail icon (`Rail.disabled()`, skipped by D-pad and L1/R1). `dm/peanuts/coop/` and `dev/peanuts/local/` remain 100% untouched.
+   - Added `"room"` to `HudSettings.ITEMS`, `NORMAL`, `PILL_LINES`, `TABLE_LINES`, and `CLASSIC_LINES` (using `pi_users`) plus multiplayer `IconSpan.ROOM` in `Hud.java`: Pill shows `[multiplayer icon] 2/8`, Table shows `Room | 2/8`, Classic shows `Room 2/8` (green/amber/red; hidden on `Minimal` preset and when not in a room, zero extra Android view over `SurfaceView`).
+   - While connected to an Eden Room, Peanuts Local UI controls remain visible and disabled (greyed out): `GamePage` tile and `BottomPanel` Play Together button. `engine/peanuts/coop/` and `app/src/main/java/dev/peanuts/local/` remain 100% untouched.
 
 ---
 
@@ -159,7 +159,7 @@ Goal: Match Eden's lobby workflow — connect to an Eden room directly from the 
    - Reuse the **`Players`** tab in `ModsPanel` with a 2-tab bar at the top: **`[ Local | Room ]`** (both tabs always visible; the inactive mode's tab is disabled/greyed out and non-focusable, never hidden):
      - **Eden Room active:** `Room` tab active (`dev.peanuts.eden.EdenRoomTab`), `Local` tab disabled.
      - **Eden Room not active (from Library):** `Local` tab active (existing `PlayersTab.fill(...)` untouched), `Room` tab disabled.
-   - Remove now-unused `Rail.disabled()` / `Rail.isDisabled()` from `Rail.java`, `SidePanel.java`, and `ModsPanel.java` (~25 lines deleted); `PlayersTab.java` and `dev/peanuts/local/` stay untouched, while Library Peanuts Local controls remain disabled when connected to an Eden Room.
+   - Remove now-unused `Rail.disabled()` / `Rail.isDisabled()` from `Rail.java`, `SidePanel.java`, and `ModsPanel.java` (~25 lines deleted); `PlayersTab.java` and `app/src/main/java/dev/peanuts/local/` stay untouched, while Library Peanuts Local controls remain disabled when connected to an Eden Room.
    - `EdenRoomTab` shows: room header (name, status, `2/8`), **Send message** button (opens a `dev.peanuts.ui.Sheet` input dialog with single-line `IME_ACTION_SEND` and auto-focused keyboard so it does not resize the game surface and `test_dialogs.py` stays green), **Disconnect** button (with a `dev.peanuts.ui.Sheet` confirmation dialog), live **Players** list (nickname, `(you)`, `gameDisplay()` / `In lobby`, no IP), and live **Chat** log (`[HH:mm]` local timestamps in both Library Lobby and SidePanel; SidePanel shows the latest `30` messages newest-first).
 
 ---
@@ -174,10 +174,10 @@ Goal: Match Eden's lobby workflow — connect to an Eden room directly from the 
 2. **Recent joined room list (`files/eden/recents.txt`):**
    - Pure-Java store (`EdenRecentRooms.java`, JVM-testable) saved atomically via `EdenRoom` (deduplicated by `host:port`, newest first, capped at `10` entries). Sanitizes `roomName` to single line (collapsing `\r`/`\n`/`\t`) and escapes `\`, `\t`, `\r`, `\n` in `password` so special characters never corrupt the file.
    - `EdenRoomService` holds `activeHost`, `activePort`, `activePass`, and `recordedRoomName` for the active session: writes `recents.txt` on `CONNECTED` and updates the entry once when `CE_ID_ROOM_INFORMATION` delivers the non-empty `roomName` (avoiding repeated disk writes on chat/member updates).
-   - Add `<exclude domain="file" path="eden" />` to `<cloud-backup>` and `<device-transfer>` in `android/app/src/main/res/xml/data_extraction_rules.xml` so saved passwords in `files/eden/` are never uploaded to cloud backup.
+   - Add `<exclude domain="file" path="eden" />` to `<cloud-backup>` and `<device-transfer>` in `app/src/main/res/xml/data_extraction_rules.xml` so saved passwords in `files/eden/` are never uploaded to cloud backup.
    - Connect form uses a compact 2:1 Host + Port row. `Recent rooms` is rendered below it (hidden when empty, reloaded in `onStart()` and whenever leaving Lobby so newly joined rooms appear immediately after disconnecting): 1-tap connects (keeping current `userIn`), with `ic_lock` when a password is saved, an `ic_edit` icon button to fill Host/Port/Password without connecting, and an `ic_close` icon button to remove the entry.
 3. **Compact Lobby Disconnect button (`EdenLobbyActivity`):**
-   - Replace the text `Disconnect` button in `EdenLobbyActivity.buildHeader()` with a `44x44 dp` `PUi.iconButton(..., R.drawable.ic_close, "Disconnect", PUi.Kind.DANGER, ...)` tinted with `R.color.bn_danger` (1-tap immediate disconnect), freeing header space for long room names and the player count chip.
+   - Replace the text `Disconnect` button in `EdenLobbyActivity.buildHeader()` with a `44x44 dp` `PUi.iconButton(..., R.drawable.ic_close, "Disconnect", PUi.Kind.DANGER, ...)` tinted with `R.color.pn_danger` (1-tap immediate disconnect), freeing header space for long room names and the player count chip.
 
 ---
 
@@ -199,14 +199,14 @@ Goal: Match Eden's lobby workflow — connect to an Eden room directly from the 
 ---
 
 ### Phase 5.4 (Done): Room Ping (Public Confirm Modal & Direct Connect)
-1. **Native ENet UDP Ping (`dm/peanuts/coop_eden/eden_lobby.{h,c}`, `eden_lobby_jni.c`, `EdenLobbyNative.java`):**
+1. **Native ENet UDP Ping (`engine/peanuts/coop_eden/eden_lobby.{h,c}`, `eden_lobby_jni.c`, `EdenLobbyNative.java`):**
    - Add `eden_lobby_ping_set_gen(uint64_t gen)` (monotonic max into a process-wide `atomic_uint64_t` in C) and `eden_lobby_ping(host, port, timeout_ms, gen)` (read-only check against that counter).
    - Validate `host` (`ce_valid_host_chars`) and `port` (`1..65535`), check `cur == gen` before DNS, resolve via `enet_address_set_host` + `ce_valid_unicast_ipv4` **before** starting `now_ms()` so DNS latency does not inflate ping, and re-check `cur == gen` right after DNS.
    - Use an isolated ephemeral `ENetHost` (`enet_host_create(NULL, 1, 1, 0, 0)`), call `enet_host_connect`, and poll `enet_host_service` in ~50 ms slices up to `2500 ms`; break immediately and return `-1` if `cur != gen`, `enet_host_service(...) < 0`, or `ev.type == ENET_EVENT_TYPE_DISCONNECT`.
    - On `ENET_EVENT_TYPE_CONNECT`: measure `rtt = max(1, now_ms() - t0)`, immediately call `enet_peer_disconnect_now(peer, 0)` (which flushes internally; **never sending `CE_ID_JOIN_REQUEST`**, so zero join/leave spam in room chat and works on password-locked rooms), destroy the ephemeral host, and return `rtt`. Return `-1` on unreachable, timeout, cancel, socket error, or invalid input.
 2. **Public Room Confirm Modal Ping (`EdenLobbyActivity.java`):**
    - Add a compact row right under the room summary in `onPublicRoomClicked(EdenPublicRoom r)`: left side shows live ping status (`Ping: checking…`, `Ping: 38 ms`, `Ping: unreachable`, or `Ping: —`) and right side shows a compact `PUi.Kind.TONAL` **`Re-ping`** button (disabled while a ping is in flight or while `Connecting…`: `setPublicModalBusy` sets `publicModalRePingBtn.setEnabled(!busy && !publicModalPinging)` so late `OFF`/`FAILED` state callbacks never re-enable `Re-ping` mid-probe).
-   - **Auto-ping on modal open**, color-coded with Peanuts theme colors (`<= 50 ms`: `bn_leaf` green, `51–150 ms`: `bn_accent` amber, `> 150 ms` or `unreachable`: `bn_danger` red, `checking…` / `—`: `bn_text_2` muted; dark-mode contrast verified in `values-night/colors.xml`). Keep **Connect** enabled regardless of ping state.
+   - **Auto-ping on modal open**, color-coded with Peanuts theme colors (`<= 50 ms`: `pn_leaf` green, `51–150 ms`: `pn_accent` amber, `> 150 ms` or `unreachable`: `pn_danger` red, `checking…` / `—`: `pn_text_2` muted). Keep **Connect** enabled regardless of ping state.
    - Run pings via one shared helper (`startPing(...)` + `applyPingResult(...)`) on a dedicated `pingExec = Executors.newFixedThreadPool(2)` (shut down in `onDestroy()` alongside `httpExec`) so pings never block Public rooms `Refresh` and a new room never waits behind a cancelled room stuck in DNS.
    - Guard with a process-wide `static final AtomicLong PING_GEN`: the UI thread increments it and calls `EdenLobbyNative.setPingGen(gen)` synchronously *before* submitting each probe, and on cancel (**Connect**, **Cancel**/dismiss, `onStop()`/`onDestroy()`) **only when a ping is actually in flight (`publicModalPinging || directPinging`)** so typing or pressing Back never loads `libnxeden.so` or makes JNI calls unnecessarily. When **Connect** cancels an in-flight ping, clear `publicModalPinging = false` and set `Ping: —` (muted) so a failed join cleanly re-enables `Re-ping` without sticking on `checking…`.
 3. **Direct Connect Manual Ping (`EdenLobbyActivity.java`, Option A):**
@@ -218,6 +218,10 @@ Goal: Match Eden's lobby workflow — connect to an Eden room directly from the 
 
 ### Phase 6 (Deferred): Host Eden Room
 - Add in-app **Host Room** tab/mode backed by `EdenRoomService` + `eden_server.c` (room name, max slots, port, optional password, host kick/ban controls).
+
+### Known Limitations
+- **Public room chat drops:** Some public room servers silently drop chat messages while still relaying join/leave events. Eden's room protocol (`room.cpp`) never echoes a sender's own `IdChatMessage` back and defines no rejection packet, so sent messages always appear locally. Self-hosted Eden rooms and other public rooms work as expected.
+- **Empty `IdJoinRequest.token`:** `eden_lobby.c` sends `""` (matching Eden PC's public lobby join in `src/yuzu/multiplayer/lobby.cpp`). `api.ynet-fun.xyz` does not issue real external JWTs (`/jwt/internal` returns a dummy value, `/jwt/external/<guid>` returns an empty body), so no web-token field is included.
 
 ---
 

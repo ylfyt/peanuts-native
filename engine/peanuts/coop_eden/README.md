@@ -25,6 +25,11 @@ The Library header bar (`MainActivity.headerButtons` / `dev.peanuts.eden.EdenRoo
 
 Eden's room protocol transmits room traffic and game datagrams unencrypted over UDP. Do not reuse passwords used elsewhere.
 
+## Known limitations
+
+- **Silent chat drops on some public rooms:** Eden's room protocol sends `IdChatMessage` without echoing it back to the sender and has no "chat rejected" packet. The client displays your sent message locally immediately, so if a public room server silently drops guest chat (for example via custom server-side moderation, spam/nickname filters, or auth checks), it still appears on your screen without appearing for other players. Verified working on self-hosted Eden rooms and other public rooms on `api.ynet-fun.xyz`.
+- **No web-service JWT auth token:** `eden_lobby.c` sends an empty `token` field in `IdJoinRequest` (matching Eden PC's `src/yuzu/multiplayer/lobby.cpp` for public lobby joins). Note that `https://api.ynet-fun.xyz/jwt/internal` returns a dummy string and `/jwt/external/<guid>` returns an empty `200 OK` body, so no web token UI is included.
+
 ## Tests
 
 - `engine/peanuts/coop_eden/tests/t_coop_eden.c` (with `tests/eden_server.c`): codec, zstd frames, loopback room + LDN + virtual UDP, hostname resolution, and IP/port validation.
