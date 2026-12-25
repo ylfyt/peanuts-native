@@ -26,7 +26,7 @@ GameActivity (:game process)
 | Screen | Entry / Host | What it shows |
 |---|---|---|
 | **Library button** | `MainActivity` (`EdenRoom.headerButton`) | Opens `EdenLobbyActivity` and shows a live status badge (`2/8`, `…`, `!`) while connected |
-| **Connect** | `EdenLobbyActivity` | Direct Connect form (Host, Port, Username, optional Password, `Connect` / `Ping`), `Browse public rooms` button, and `Recent rooms` (`files/eden/recents.txt`, cap 10, `isPublic` chip, 1-tap rejoin, Fill, Remove) |
+| **Hub** | `EdenLobbyActivity` | Responsive dashboard (max `760 dp` on tablets) with header shared Username pill (`Edit Username` sheet), **Browse Public** and **Direct Connect** action tiles (Direct Connect opens a `Sheet` with Host/Port/Password/Ping + inline loading/error), and `Recent rooms` (`files/eden/recents.txt`, cap 10, `isPublic` chip, 1-tap rejoin, Edit, Remove) |
 | **Public rooms** | `EdenLobbyActivity` | On-demand full-height list from an editable `https://` lobby URL (default `https://api.ynet-fun.xyz/lobby`), search + `Open` / `Not full` filters, session cache, and unified confirm modal (Username, conditional Password, auto-ping + `Re-ping`, inline Connect loading) |
 | **Lobby** | `EdenLobbyActivity` | Room name, player count chip, 1-tap `ic_close` Disconnect, live Players list (`Game (X.Y.Z)`), and live Chat (`[HH:mm]`) with Send bar; Back returns to Library while staying connected |
 | **In-game** | `GameActivity` | Built-in Overlay `"Room"` item (`IconSpan.ROOM`) and SidePanel `Players` tab with `[ Local | Room ]` sub-tab (`EdenRoomTab`: Players, Chat, Send, Disconnect) |
@@ -73,6 +73,6 @@ GameActivity (:game process)
 
 ## TODO
 
-- [ ] **Eden Room Hub & `Sheet` Modals:** Replace the form-first Connect screen with a responsive phone/tablet dashboard (Browse Public, Direct Connect `Sheet`, shared Username pill, Recent rooms front and center, ready for Host Room). See [hub-plan.md](hub-plan.md).
+- [x] **Eden Room Hub & `Sheet` Modals:** Replace the form-first Connect screen with a responsive phone/tablet dashboard (Browse Public, Direct Connect `Sheet`, shared Username pill, Recent rooms front and center, ready for Host Room). See [hub-plan.md](hub-plan.md).
 - [ ] **Host Eden Room on Android:** Private LAN/Tailscale host server in `EdenRoomService` (`eden_host.{h,c}`), loopback self-join, foreground hosting notification with Recents swipe-away shutdown, and kick/ban controls. See [host-plan.md](host-plan.md).
 - [ ] **QoL, Reliability & Native Tests:** Live in-room ping, in-game 1-tap `Reconnect`, Public rooms `"My games"` filter & sort, pinned/favorite rooms, and native C tests wired into `tests/test_eden.py`. See [qol-plan.md](qol-plan.md).

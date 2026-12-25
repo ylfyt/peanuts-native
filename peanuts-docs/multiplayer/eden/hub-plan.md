@@ -1,6 +1,6 @@
 # Eden Room Hub & `Sheet` Modals Redesign
 
-Companion plan to [README.md](README.md). Status: **Planned**.
+Companion plan to [README.md](README.md). Status: **Implemented**.
 
 ## Goal
 

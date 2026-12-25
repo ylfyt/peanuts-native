@@ -3,7 +3,9 @@ package dev.peanuts.eden;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.res.Configuration;
+import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
@@ -40,12 +42,14 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 
 import dev.peanuts.app.R;
+import dev.peanuts.ui.Icons;
 import dev.peanuts.ui.PUi;
 import dev.peanuts.ui.Sheet;
+import dev.peanuts.ui.ThemeParts;
 import dev.peanuts.ui.Toasts;
 
 /**
- * Full-screen Eden Room Connect, Recent Rooms, on-demand Public Room Browser, and Live Lobby (Players + Chat).
+ * Full-screen Eden Room Hub, Direct Connect modal, Recent Rooms, on-demand Public Room Browser, and Live Lobby (Players + Chat).
  * Pressing Back returns to the Library while keeping {@link EdenRoomService} connected in the background.
  */
 public final class EdenLobbyActivity extends Activity implements EdenRoomService.Listener {
@@ -55,23 +59,33 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     private final ExecutorService httpExec = Executors.newSingleThreadExecutor();
     private final ExecutorService pingExec = Executors.newFixedThreadPool(2);
 
+    private FrameLayout frame;
     private LinearLayout root;
     private LinearLayout headerRow;
+    private LinearLayout headerUserPill;
+    private TextView headerUserText;
     private TextView headerStatusChip;
     private ImageView disconnectBtn;
     private ImageView publicUrlBtn;
     private Button publicRefreshBtn;
 
-    // Connect form & Recent rooms views (shown when not in lobby and not browsing public rooms)
-    private ScrollView connectScroll;
-    private LinearLayout connectCard;
-    private TextView connectErrorBox;
-    private EditText hostIn, portIn, userIn, passIn;
-    private Button connectBtn, browseBtn, directPingBtn;
-    private TextView directPingText;
-    private boolean directPinging;
+    private String savedUsername = "";
+    private AlertDialog usernameDialog;
+
+    // Hub dashboard & Recent rooms views (shown when not in lobby and not browsing public rooms)
+    private ScrollView hubScroll;
+    private TextView hubErrorBox;
+    private TextView hubDirectSubtitle;
     private LinearLayout recentCard;
     private LinearLayout recentList;
+
+    // Direct Connect modal (with inline Ping, Connect loading, and error)
+    private AlertDialog directConnectDialog;
+    private EditText directHostIn, directPortIn, directPassIn;
+    private TextView directErrorBox, directLoadingText, directPingText;
+    private View directLoadingRow;
+    private Button directConnectBtn, directPingBtn;
+    private boolean directConnecting, directPinging;
 
     // Public room browser views (off by default; opened via "Browse public rooms")
     private LinearLayout publicRoot;
@@ -129,7 +143,9 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         super.onCreate(savedInstanceState);
         getWindow().setDecorFitsSystemWindows(false);
 
-        FrameLayout frame = new FrameLayout(this);
+        savedUsername = EdenRoom.read(this).username;
+
+        frame = new FrameLayout(this);
         frame.setBackgroundColor(PUi.col(this, R.color.pn_bg));
 
         root = new LinearLayout(this);
@@ -140,11 +156,15 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             Insets i = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
             int side = PUi.dp(this, getResources().getConfiguration().screenWidthDp < 360 ? 14 : 20);
             root.setPadding(side + i.left, i.top + PUi.dp(this, 8), side + i.right, i.bottom + PUi.dp(this, 12));
+            int avail = Math.max(0, getResources().getDisplayMetrics().widthPixels - i.left - i.right - 2 * side);
+            int extra = Math.max(0, (avail - PUi.dp(this, 760)) / 2);
+            if (hubScroll != null) hubScroll.setPadding(extra, 0, extra, 0);
+            if (publicRoot != null) publicRoot.setPadding(extra, 0, extra, 0);
             return in;
         });
 
         buildHeader();
-        buildConnectForm();
+        buildHubView();
         buildPublicView();
         buildLobbyView();
         setContentView(frame);
@@ -153,12 +173,15 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
 
     @Override protected void onStart() {
         super.onStart();
+        savedUsername = EdenRoom.read(this).username;
+        refreshHeaderUser();
+        refreshDirectTileSubtitle();
         refreshRecents();
         EdenRoomService.addListener(this);
     }
 
     @Override protected void onStop() {
-        cancelDirectPing(false);
+        dismissDirectConnectDialog();
         dismissPublicConfirmDialog();
         dismissConnectingDialog();
         EdenRoomService.removeListener(this);
@@ -166,7 +189,8 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     }
 
     @Override protected void onDestroy() {
-        cancelDirectPing(false);
+        dismissUsernameDialog();
+        dismissDirectConnectDialog();
         dismissPublicConfirmDialog();
         dismissConnectingDialog();
         publicFetchGen++;
@@ -187,6 +211,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     @Override public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         applyLobbyOrientation();
+        if (frame != null) frame.requestApplyInsets();
     }
 
     private static boolean isInLobby(EdenLobbyState s) {
@@ -195,6 +220,30 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
 
     private void buildHeader() {
         LinearLayout trailing = PUi.row(this);
+
+        headerUserPill = PUi.row(this);
+        headerUserPill.setBackground(ThemeParts.pressable(this, ThemeParts.Part.PILL,
+                PUi.col(this, R.color.pn_tint), PUi.dp(this, 999), PUi.col(this, R.color.pn_card_stroke), PUi.dp(this, 1)));
+        headerUserPill.setPadding(PUi.dp(this, 12), PUi.dp(this, 7), PUi.dp(this, 10), PUi.dp(this, 7));
+        headerUserPill.setClickable(true);
+        headerUserPill.setFocusable(true);
+        headerUserPill.setOnClickListener(v -> openUsernameSheet());
+
+        headerUserText = PUi.text(this, "", 13, R.color.pn_text, 600);
+        headerUserText.setSingleLine(true);
+        headerUserText.setEllipsize(TextUtils.TruncateAt.END);
+        headerUserText.setMaxWidth(PUi.dp(this, 140));
+        headerUserPill.addView(headerUserText, PUi.wrap());
+
+        ImageView editIcon = new ImageView(this);
+        editIcon.setImageDrawable(PUi.icon(this, R.drawable.ic_edit, R.color.pn_text_2));
+        editIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams eilp = new LinearLayout.LayoutParams(PUi.dp(this, 14), PUi.dp(this, 14));
+        eilp.leftMargin = PUi.dp(this, 6);
+        headerUserPill.addView(editIcon, eilp);
+        trailing.addView(headerUserPill, PUi.wrap());
+        refreshHeaderUser();
+
         headerStatusChip = PUi.chip(this, "");
         headerStatusChip.setVisibility(View.GONE);
         trailing.addView(headerStatusChip);
@@ -262,91 +311,203 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         return iv;
     }
 
-    private void buildConnectForm() {
-        connectScroll = new ScrollView(this);
-        connectScroll.setFillViewport(true);
+    private String usernameLabel() {
+        return savedUsername.isEmpty() ? "Auto name" : savedUsername;
+    }
+
+    private void refreshHeaderUser() {
+        if (headerUserText == null || headerUserPill == null) return;
+        String label = usernameLabel();
+        headerUserText.setText(label);
+        headerUserPill.setContentDescription("Username: " + label + ". Tap to edit.");
+    }
+
+    private LinearLayout makePingRow(TextView label, Button btn) {
+        LinearLayout row = PUi.row(this);
+        row.addView(label, PUi.weight());
+        btn.setTextSize(13);
+        btn.setMinHeight(PUi.dp(this, 36));
+        btn.setMinimumHeight(PUi.dp(this, 36));
+        int hp = PUi.dp(this, 12);
+        btn.setPadding(hp, 0, hp, 0);
+        LinearLayout.LayoutParams lp = PUi.wrap();
+        lp.leftMargin = PUi.dp(this, 10);
+        row.addView(btn, lp);
+        return row;
+    }
+
+    private LinearLayout makeLoadingRow(TextView label) {
+        LinearLayout row = PUi.row(this);
+        ProgressBar pb = new ProgressBar(this);
+        LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(PUi.dp(this, 20), PUi.dp(this, 20));
+        pblp.rightMargin = PUi.dp(this, 10);
+        row.addView(pb, pblp);
+        row.addView(label, PUi.weight());
+        row.setVisibility(View.GONE);
+        return row;
+    }
+
+    private void cancelConnectModal(boolean wasConnecting, Runnable dismiss) {
+        boolean wasFailed = EdenRoomService.current().state == EdenLobbyState.FAILED;
+        dismiss.run();
+        if (wasConnecting) {
+            returnToPublicOnLeave = false;
+            EdenRoomService.disconnect(this);
+        } else if (wasFailed) {
+            EdenRoomService.clearFailure();
+        }
+    }
+
+    private static void showModalError(TextView box, EdenLobbyState s) {
+        if (s.state == EdenLobbyState.FAILED && box != null) {
+            String err = s.error != null && !s.error.isEmpty() ? s.error : "Could not join room.";
+            box.setText(err);
+            box.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void saveSharedUsername(String cleanUser) {
+        savedUsername = cleanUser;
+        refreshHeaderUser();
+        if (hubErrorBox != null && EdenRoomService.current().state != EdenLobbyState.FAILED) {
+            hubErrorBox.setVisibility(View.GONE);
+        }
+        EdenRoomConfig prev = EdenRoom.read(this);
+        if (!cleanUser.equals(prev.username)) {
+            EdenRoom.save(this, new EdenRoomConfig(prev.host, prev.port, cleanUser, prev.password));
+        }
+    }
+
+    private void refreshDirectTileSubtitle() {
+        if (hubDirectSubtitle == null) return;
+        EdenRoomConfig saved = EdenRoom.read(this);
+        hubDirectSubtitle.setText(saved.host.isEmpty() ? "Join by IP or domain" : saved.host + ":" + saved.port);
+    }
+
+    private void openUsernameSheet() {
+        if (isFinishing() || isDestroyed()) return;
+        dismissUsernameDialog();
+
+        Sheet.Body body = new Sheet.Body(this);
+        body.note("Shown to other players in Eden rooms (4–20 chars, blank = auto Peanuts-XXXX).");
+        EditText in = makeField("4-20 chars (blank = auto)",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        in.setText(savedUsername);
+        in.setSelection(in.getText().length());
+        in.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        body.add(in, Sheet.LABEL);
+
+        AlertDialog d = new Sheet(this)
+                .setTitle("Username")
+                .setView(body)
+                .setPositiveButton("Save", null)
+                .setNegativeButton("Cancel", null)
+                .create();
+
+        Runnable submit = () -> {
+            String raw = in.getText().toString();
+            String err = EdenRoomConfig.usernameError(raw);
+            if (err != null) {
+                in.setError(err);
+                in.requestFocus();
+                return;
+            }
+            saveSharedUsername(raw.trim());
+            dismissUsernameDialog();
+        };
+
+        in.setOnEditorActionListener((v, act, ev) -> {
+            if (act != EditorInfo.IME_ACTION_DONE && act != EditorInfo.IME_ACTION_GO) return false;
+            submit.run();
+            return true;
+        });
+
+        d.setOnShowListener(x -> {
+            Button pos = d.getButton(AlertDialog.BUTTON_POSITIVE);
+            if (pos != null) pos.setOnClickListener(v -> submit.run());
+            in.requestFocus();
+            InputMethodManager im = getSystemService(InputMethodManager.class);
+            if (im != null) in.post(() -> im.showSoftInput(in, 0));
+        });
+        d.setOnDismissListener(x -> { if (usernameDialog == d) usernameDialog = null; });
+        usernameDialog = d;
+        d.show();
+    }
+
+    private void dismissUsernameDialog() {
+        if (usernameDialog != null) {
+            if (usernameDialog.isShowing()) usernameDialog.dismiss();
+            usernameDialog = null;
+        }
+    }
+
+    private LinearLayout makeHubTile(String iconName, String title, String subtitle, View.OnClickListener click) {
+        LinearLayout tile = PUi.card(this);
+        int p = PUi.dp(this, 16);
+        tile.setPadding(p, p, p, p);
+        tile.setClickable(true);
+        tile.setFocusable(true);
+        tile.setForeground(PUi.ripple(this, PUi.round(Color.TRANSPARENT,
+                ThemeParts.radius(this, ThemeParts.Part.CARD, PUi.dp(this, 20)), 0, 0)));
+        tile.setOnClickListener(click);
+
+        Drawable d = Icons.get(this, iconName, Icons.Ink.NORMAL);
+        if (d != null) {
+            ImageView iv = new ImageView(this);
+            iv.setImageDrawable(d);
+            iv.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout iconBox = new LinearLayout(this);
+            iconBox.setGravity(Gravity.CENTER);
+            iconBox.setBackground(PUi.round(PUi.col(this, R.color.pn_tint), PUi.dp(this, 12), 0, 0));
+            iconBox.addView(iv, new LinearLayout.LayoutParams(PUi.dp(this, 22), PUi.dp(this, 22)));
+            tile.addView(iconBox, new LinearLayout.LayoutParams(PUi.dp(this, 40), PUi.dp(this, 40)));
+        }
+
+        TextView t = PUi.text(this, title, 16, R.color.pn_text, 700);
+        t.setMaxLines(2);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        PUi.add(tile, t, 12);
+
+        TextView sub = PUi.small(this, subtitle);
+        sub.setMaxLines(2);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        PUi.add(tile, sub, 4);
+        return tile;
+    }
+
+    private void buildHubView() {
+        hubScroll = new ScrollView(this);
+        hubScroll.setFillViewport(true);
+        hubScroll.setClipToPadding(false);
 
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
-        wrap.setGravity(Gravity.CENTER_HORIZONTAL);
-        connectScroll.addView(wrap, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        hubScroll.addView(wrap, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        connectCard = PUi.card(this);
-        LinearLayout card = connectCard;
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.topMargin = PUi.dp(this, 10);
-        wrap.addView(card, clp);
+        hubErrorBox = makeErrorBanner();
+        LinearLayout.LayoutParams elp = PUi.fill();
+        elp.topMargin = PUi.dp(this, 8);
+        wrap.addView(hubErrorBox, elp);
 
-        PUi.add(card, PUi.body(this, "Connect to an Eden multiplayer room (PC or Android). Stays connected in the background when you return to the Library or launch a game."), 0);
+        // 2-col row on phones (< 600 dp), expands to 3-col on tablets (>= 600 dp) once Host a Room is added
+        LinearLayout hubTilesRow = new LinearLayout(this);
+        hubTilesRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams gLp = PUi.fill();
+        gLp.topMargin = PUi.dp(this, 10);
 
-        connectErrorBox = makeErrorBanner();
-        PUi.add(card, connectErrorBox, 10);
+        LinearLayout browseTile = makeHubTile("globe", "Browse Public", "Find open Eden rooms", v -> openPublicBrowse());
+        LinearLayout.LayoutParams btlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        btlp.rightMargin = PUi.dp(this, 6);
+        hubTilesRow.addView(browseTile, btlp);
 
-        EdenRoomConfig saved = EdenRoom.read(this);
+        LinearLayout directTile = makeHubTile("link", "Direct Connect", "Join by IP or domain", v -> openDirectConnectSheet(null));
+        hubDirectSubtitle = (TextView) directTile.getChildAt(directTile.getChildCount() - 1);
+        LinearLayout.LayoutParams dtlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        dtlp.leftMargin = PUi.dp(this, 6);
+        hubTilesRow.addView(directTile, dtlp);
 
-        // Host (2) : Port (1) compact row
-        LinearLayout hostPortRow = new LinearLayout(this);
-        hostPortRow.setOrientation(LinearLayout.HORIZONTAL);
-        hostPortRow.setGravity(Gravity.TOP);
-
-        LinearLayout hostCol = new LinearLayout(this);
-        hostCol.setOrientation(LinearLayout.VERTICAL);
-        PUi.add(hostCol, Sheet.heading(this, "Host IP or domain"), 0);
-        hostIn = makeField("IP or domain",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_URI);
-        hostIn.setText(saved.host);
-        PUi.add(hostCol, hostIn, 4);
-        LinearLayout.LayoutParams hColLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f);
-        hColLp.rightMargin = PUi.dp(this, 8);
-        hostPortRow.addView(hostCol, hColLp);
-
-        LinearLayout portCol = new LinearLayout(this);
-        portCol.setOrientation(LinearLayout.VERTICAL);
-        PUi.add(portCol, Sheet.heading(this, "Port"), 0);
-        portIn = makeField(String.valueOf(EdenRoomConfig.DEFAULT_PORT), InputType.TYPE_CLASS_NUMBER);
-        portIn.setText(String.valueOf(saved.port));
-        PUi.add(portCol, portIn, 4);
-        hostPortRow.addView(portCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        PUi.add(card, hostPortRow, 12);
-
-        TextWatcher pingClearWatcher = new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            @Override public void afterTextChanged(Editable s) {
-                cancelDirectPing(true);
-            }
-        };
-        hostIn.addTextChangedListener(pingClearWatcher);
-        portIn.addTextChangedListener(pingClearWatcher);
-
-        PUi.add(card, Sheet.heading(this, "Username"), 10);
-        userIn = makeField("4-20 chars (blank = auto)", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        userIn.setText(saved.username);
-        PUi.add(card, userIn, 4);
-
-        PUi.add(card, Sheet.heading(this, "Password (optional)"), 10);
-        passIn = makeField("Leave blank if room has no password",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        passIn.setText(saved.password);
-        PUi.add(card, passIn, 4);
-
-        LinearLayout actionRow = new LinearLayout(this);
-        actionRow.setOrientation(LinearLayout.HORIZONTAL);
-        connectBtn = PUi.button(this, "Connect", PUi.Kind.PRIMARY, v -> submitConnect());
-        LinearLayout.LayoutParams cblp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f);
-        cblp.rightMargin = PUi.dp(this, 8);
-        actionRow.addView(connectBtn, cblp);
-        directPingBtn = PUi.button(this, "Ping", PUi.Kind.TONAL, v -> startDirectPing());
-        actionRow.addView(directPingBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        PUi.add(card, actionRow, 14);
-
-        directPingText = PUi.small(this, "");
-        directPingText.setVisibility(View.GONE);
-        PUi.add(card, directPingText, 6);
-
-        browseBtn = PUi.button(this, "Browse public rooms", PUi.Kind.TONAL, v -> openPublicBrowse());
-        PUi.add(card, browseBtn, 8);
+        wrap.addView(hubTilesRow, gLp);
+        refreshDirectTileSubtitle();
 
         recentCard = PUi.card(this);
         PUi.add(recentCard, PUi.heading(this, "Recent rooms"), 0);
@@ -359,12 +520,13 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         recentCard.setVisibility(View.GONE);
         wrap.addView(recentCard, rlp);
 
-        root.addView(connectScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        root.addView(hubScroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
     }
 
     private void buildPublicView() {
         publicRoot = new LinearLayout(this);
         publicRoot.setOrientation(LinearLayout.VERTICAL);
+        publicRoot.setClipToPadding(false);
         publicRoot.setVisibility(View.GONE);
 
         publicConnectErrorBox = makeErrorBanner();
@@ -536,17 +698,6 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     private void applyLobbyOrientation() {
         Configuration cfg = getResources().getConfiguration();
         wideLayout = cfg.screenWidthDp >= 600;
-        int formW = wideLayout ? PUi.dp(this, 540) : ViewGroup.LayoutParams.MATCH_PARENT;
-        if (connectCard != null) {
-            LinearLayout.LayoutParams fcl = (LinearLayout.LayoutParams) connectCard.getLayoutParams();
-            fcl.width = formW;
-            connectCard.setLayoutParams(fcl);
-        }
-        if (recentCard != null) {
-            LinearLayout.LayoutParams rcl = (LinearLayout.LayoutParams) recentCard.getLayoutParams();
-            rcl.width = formW;
-            recentCard.setLayoutParams(rcl);
-        }
         if (wideLayout) {
             portraitTabs.setVisibility(View.GONE);
             playersCard.setVisibility(View.VISIBLE);
@@ -575,36 +726,205 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         playersCard.setVisibility(portraitTab == 1 ? View.VISIBLE : View.GONE);
     }
 
-    private void submitConnect() {
-        String h = hostIn.getText().toString();
-        String pRaw = portIn.getText().toString();
-        String u = userIn.getText().toString();
-        String pw = passIn.getText().toString();
+    private void openDirectConnectSheet(EdenRecentRooms.Entry prefill) {
+        if (isFinishing() || isDestroyed()) return;
+        dismissDirectConnectDialog();
+        EdenRoomService.clearFailure();
+        applyDisconnectedModeUi(EdenRoomService.current());
 
-        String hErr = EdenRoomConfig.hostError(h);
-        if (hErr != null) { hostIn.setError(hErr); hostIn.requestFocus(); return; }
-        String pErr = EdenRoomConfig.portError(pRaw);
-        if (pErr != null) { portIn.setError(pErr); portIn.requestFocus(); return; }
-        String uErr = EdenRoomConfig.usernameError(u);
-        if (uErr != null) { userIn.setError(uErr); userIn.requestFocus(); return; }
-        String pwErr = EdenRoomConfig.passwordError(pw);
-        if (pwErr != null) { passIn.setError(pwErr); passIn.requestFocus(); return; }
+        EdenRoomConfig saved = EdenRoom.read(this);
+        String initHost = prefill != null ? prefill.host : saved.host;
+        int initPort = prefill != null ? prefill.port : saved.port;
+        String initPass = prefill != null ? prefill.password : saved.password;
 
+        // Plain LinearLayout (Sheet.Body) — Sheet already wraps its custom view in one ScrollView
+        Sheet.Body body = new Sheet.Body(this);
+        body.add(PUi.small(this, "Joining as " + usernameLabel()), 0);
+
+        LinearLayout hostPortRow = new LinearLayout(this);
+        hostPortRow.setOrientation(LinearLayout.HORIZONTAL);
+        hostPortRow.setGravity(Gravity.TOP);
+
+        LinearLayout hostCol = new LinearLayout(this);
+        hostCol.setOrientation(LinearLayout.VERTICAL);
+        PUi.add(hostCol, Sheet.heading(this, "Host IP or domain"), 0);
+        directHostIn = makeField("IP or domain",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_URI);
+        directHostIn.setText(initHost);
+        directHostIn.setSelection(directHostIn.getText().length());
+        PUi.add(hostCol, directHostIn, 4);
+        LinearLayout.LayoutParams hColLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f);
+        hColLp.rightMargin = PUi.dp(this, 8);
+        hostPortRow.addView(hostCol, hColLp);
+
+        LinearLayout portCol = new LinearLayout(this);
+        portCol.setOrientation(LinearLayout.VERTICAL);
+        PUi.add(portCol, Sheet.heading(this, "Port"), 0);
+        directPortIn = makeField(String.valueOf(EdenRoomConfig.DEFAULT_PORT), InputType.TYPE_CLASS_NUMBER);
+        directPortIn.setText(String.valueOf(initPort));
+        PUi.add(portCol, directPortIn, 4);
+        hostPortRow.addView(portCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        body.add(hostPortRow, Sheet.LABEL);
+
+        TextWatcher pingClearWatcher = new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                cancelDirectPing(true);
+            }
+        };
+        directHostIn.addTextChangedListener(pingClearWatcher);
+        directPortIn.addTextChangedListener(pingClearWatcher);
+
+        body.add(Sheet.heading(this, "Password (optional)"), Sheet.GROUP);
+        directPassIn = makeField("Leave blank if room has no password",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        directPassIn.setText(initPass);
+        directPassIn.setImeOptions(EditorInfo.IME_ACTION_DONE);
+        body.under(directPassIn);
+
+        directPingText = PUi.small(this, "Ping: —");
+        directPingBtn = PUi.button(this, "Ping", PUi.Kind.TONAL, v -> startDirectPing());
+        body.add(makePingRow(directPingText, directPingBtn), Sheet.GROUP);
+
+        directErrorBox = makeErrorBanner();
+        body.add(directErrorBox, Sheet.LABEL);
+
+        directLoadingText = PUi.small(this, "Connecting…");
+        directLoadingRow = makeLoadingRow(directLoadingText);
+        body.add(directLoadingRow, Sheet.GROUP);
+
+        AlertDialog d = new Sheet(this)
+                .setTitle("Direct Connect")
+                .setView(body)
+                .setPositiveButton("Connect", null)
+                .setNegativeButton("Cancel", null)
+                .setCancelable(true)
+                .create();
+        d.setCanceledOnTouchOutside(true);
+
+        Runnable cancelAction = () -> cancelConnectModal(directConnecting, this::dismissDirectConnectDialog);
+        d.setOnCancelListener(x -> cancelAction.run());
+
+        Runnable submit = () -> {
+            if (directConnecting) return;
+            String h = directHostIn.getText().toString();
+            String pRaw = directPortIn.getText().toString();
+            String pw = directPassIn.getText().toString();
+
+            String hErr = EdenRoomConfig.hostError(h);
+            if (hErr != null) { directHostIn.setError(hErr); directHostIn.requestFocus(); return; }
+            String pErr = EdenRoomConfig.portError(pRaw);
+            if (pErr != null) { directPortIn.setError(pErr); directPortIn.requestFocus(); return; }
+            String uErr = EdenRoomConfig.usernameError(savedUsername);
+            if (uErr != null) {
+                if (directErrorBox != null) {
+                    directErrorBox.setText(uErr);
+                    directErrorBox.setVisibility(View.VISIBLE);
+                }
+                return;
+            }
+            String pwErr = EdenRoomConfig.passwordError(pw);
+            if (pwErr != null) { directPassIn.setError(pwErr); directPassIn.requestFocus(); return; }
+
+            cancelDirectPing(false);
+            EdenRoomConfig form = new EdenRoomConfig(h, EdenRoomConfig.parsePort(pRaw), savedUsername, pw);
+            EdenRoom.save(this, form);
+            refreshDirectTileSubtitle();
+            returnToPublicOnLeave = false;
+            connectingLabel = form.host + ":" + form.port;
+            setDirectModalBusy(true, "Connecting to " + connectingLabel + "…");
+            if (!EdenRoomService.connect(this, form.host, form.port, form.username, form.password, false)) {
+                connectingLabel = "";
+                setDirectModalBusy(false, null);
+                if (directErrorBox != null) {
+                    directErrorBox.setText("Could not start room service.");
+                    directErrorBox.setVisibility(View.VISIBLE);
+                }
+            }
+        };
+
+        directPassIn.setOnEditorActionListener((v, act, ev) -> {
+            if (act != EditorInfo.IME_ACTION_DONE && act != EditorInfo.IME_ACTION_GO && act != EditorInfo.IME_ACTION_SEND) {
+                return false;
+            }
+            submit.run();
+            return true;
+        });
+
+        Window w = d.getWindow();
+        if (initHost.isEmpty()) {
+            if (w != null) w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED);
+        } else {
+            body.setFocusableInTouchMode(true);
+            if (w != null) w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        }
+
+        d.setOnShowListener(x -> {
+            directConnectBtn = d.getButton(AlertDialog.BUTTON_POSITIVE);
+            if (directConnectBtn != null) directConnectBtn.setOnClickListener(v -> submit.run());
+            Button neg = d.getButton(AlertDialog.BUTTON_NEGATIVE);
+            if (neg != null) neg.setOnClickListener(v -> cancelAction.run());
+            if (initHost.isEmpty()) {
+                directHostIn.requestFocus();
+            } else {
+                body.requestFocus();
+            }
+        });
+
+        directConnectDialog = d;
+        directConnecting = false;
+        d.show();
+    }
+
+    private void setDirectModalBusy(boolean busy, String statusMsg) {
+        directConnecting = busy;
+        if (directConnectDialog != null) directConnectDialog.setCanceledOnTouchOutside(!busy);
+        if (directHostIn != null) directHostIn.setEnabled(!busy);
+        if (directPortIn != null) directPortIn.setEnabled(!busy);
+        if (directPassIn != null) directPassIn.setEnabled(!busy);
+        if (directPingBtn != null) directPingBtn.setEnabled(!busy && !directPinging);
+        if (directConnectBtn != null) {
+            directConnectBtn.setEnabled(!busy);
+            directConnectBtn.setText(busy ? "Connecting…" : "Connect");
+        }
+        if (directLoadingRow != null) {
+            directLoadingRow.setVisibility(busy ? View.VISIBLE : View.GONE);
+        }
+        if (directLoadingText != null && statusMsg != null) {
+            directLoadingText.setText(statusMsg);
+        }
+        if (busy && directErrorBox != null) {
+            directErrorBox.setVisibility(View.GONE);
+        }
+    }
+
+    private void dismissDirectConnectDialog() {
         cancelDirectPing(false);
-        EdenRoomConfig form = new EdenRoomConfig(h, EdenRoomConfig.parsePort(pRaw), u, pw);
-        returnToPublicOnLeave = false;
-        connectingLabel = form.host + ":" + form.port;
-        EdenRoom.save(this, form);
-        EdenRoomService.connect(this, form.host, form.port, form.username, form.password, false);
+        if (directConnectDialog != null) {
+            directConnectDialog.setOnCancelListener(null);
+            if (directConnectDialog.isShowing()) directConnectDialog.dismiss();
+            directConnectDialog = null;
+        }
+        directHostIn = null;
+        directPortIn = null;
+        directPassIn = null;
+        directErrorBox = null;
+        directLoadingText = null;
+        directLoadingRow = null;
+        directPingText = null;
+        directPingBtn = null;
+        directConnectBtn = null;
+        directConnecting = false;
     }
 
     private void connectFromRecent(EdenRecentRooms.Entry e) {
         EdenRoomService.clearFailure();
-        String u = userIn.getText().toString();
-        String uErr = EdenRoomConfig.usernameError(u);
+        String uErr = EdenRoomConfig.usernameError(savedUsername);
         if (uErr != null) {
-            userIn.setError(uErr);
-            userIn.requestFocus();
+            hubErrorBox.setText(uErr);
+            hubErrorBox.setVisibility(View.VISIBLE);
+            openUsernameSheet();
             return;
         }
         String pwErr = EdenRoomConfig.passwordError(e.password);
@@ -612,28 +932,12 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             Toasts.makeText(this, pwErr, Toast.LENGTH_SHORT).show();
             return;
         }
-        cancelDirectPing(false);
         returnToPublicOnLeave = false;
         connectingLabel = e.displayName();
-        EdenRoomService.connect(this, e.host, e.port, u.trim(), e.password, e.isPublic);
-    }
-
-    private void fillFormFromRecent(EdenRecentRooms.Entry e) {
-        EdenRoomService.clearFailure();
-        cancelDirectPing(true);
-        hostIn.setText(e.host);
-        hostIn.setError(null);
-        portIn.setText(String.valueOf(e.port));
-        portIn.setError(null);
-        passIn.setText(e.password);
-        passIn.setError(null);
-        connectScroll.smoothScrollTo(0, 0);
-        hostIn.requestFocus();
-        hostIn.setSelection(hostIn.getText().length());
+        EdenRoomService.connect(this, e.host, e.port, savedUsername, e.password, e.isPublic);
     }
 
     private void openPublicBrowse() {
-        cancelDirectPing(false);
         EdenRoomService.clearFailure();
         setPublicBrowse(true);
         if ((!publicLoaded || publicError != null) && !publicLoading) {
@@ -863,20 +1167,10 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         Sheet.Body body = new Sheet.Body(this);
         body.text(PUi.joined(r.subtitleDisplay(), r.countLabel(), r.address + ":" + r.port));
 
-        LinearLayout pingRow = PUi.row(this);
         publicModalPingText = PUi.small(this, "Ping: checking…");
-        pingRow.addView(publicModalPingText, PUi.weight());
         publicModalRePingBtn = PUi.button(this, "Re-ping", PUi.Kind.TONAL, v -> startPublicModalPing(r));
-        publicModalRePingBtn.setTextSize(13);
-        publicModalRePingBtn.setMinHeight(PUi.dp(this, 36));
-        publicModalRePingBtn.setMinimumHeight(PUi.dp(this, 36));
-        int rhp = PUi.dp(this, 12);
-        publicModalRePingBtn.setPadding(rhp, 0, rhp, 0);
         publicModalRePingBtn.setEnabled(false);
-        LinearLayout.LayoutParams rplp = PUi.wrap();
-        rplp.leftMargin = PUi.dp(this, 10);
-        pingRow.addView(publicModalRePingBtn, rplp);
-        body.add(pingRow, Sheet.LABEL);
+        body.add(makePingRow(publicModalPingText, publicModalRePingBtn), Sheet.LABEL);
 
         publicModalErrorBox = makeErrorBanner();
         body.add(publicModalErrorBox, Sheet.LABEL);
@@ -884,7 +1178,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         body.add(Sheet.heading(this, "Username"), Sheet.GROUP);
         publicModalUserIn = makeField("4-20 chars (blank = auto)",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        publicModalUserIn.setText(userIn.getText().toString().trim());
+        publicModalUserIn.setText(savedUsername);
         body.under(publicModalUserIn);
 
         if (r.hasPassword) {
@@ -897,16 +1191,9 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             publicModalPassIn = null;
         }
 
-        LinearLayout loadRow = PUi.row(this);
-        ProgressBar pb = new ProgressBar(this);
-        LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(PUi.dp(this, 20), PUi.dp(this, 20));
-        pblp.rightMargin = PUi.dp(this, 10);
-        loadRow.addView(pb, pblp);
         publicModalLoadingText = PUi.small(this, "Connecting…");
-        loadRow.addView(publicModalLoadingText, PUi.weight());
-        loadRow.setVisibility(View.GONE);
-        publicModalLoadingRow = loadRow;
-        body.add(loadRow, Sheet.GROUP);
+        publicModalLoadingRow = makeLoadingRow(publicModalLoadingText);
+        body.add(publicModalLoadingRow, Sheet.GROUP);
 
         AlertDialog d = new Sheet(this)
                 .setTitle(r.name)
@@ -915,19 +1202,9 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
                 .setNegativeButton("Cancel", null)
                 .setCancelable(true)
                 .create();
-        d.setCanceledOnTouchOutside(false);
+        d.setCanceledOnTouchOutside(true);
 
-        Runnable cancelAction = () -> {
-            boolean wasConnecting = publicModalConnecting;
-            boolean wasFailed = EdenRoomService.current().state == EdenLobbyState.FAILED;
-            dismissPublicConfirmDialog();
-            if (wasConnecting) {
-                returnToPublicOnLeave = false;
-                EdenRoomService.disconnect(this);
-            } else if (wasFailed) {
-                EdenRoomService.clearFailure();
-            }
-        };
+        Runnable cancelAction = () -> cancelConnectModal(publicModalConnecting, this::dismissPublicConfirmDialog);
         d.setOnCancelListener(x -> cancelAction.run());
 
         Runnable submit = () -> {
@@ -949,13 +1226,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
                 }
             }
             String cleanUser = u.trim();
-            if (!cleanUser.equals(userIn.getText().toString().trim())) {
-                userIn.setText(cleanUser);
-            }
-            EdenRoomConfig prev = EdenRoom.read(this);
-            if (!cleanUser.equals(prev.username)) {
-                EdenRoom.save(this, new EdenRoomConfig(prev.host, prev.port, cleanUser, prev.password));
-            }
+            saveSharedUsername(cleanUser);
             cancelPublicPing(true);
             returnToPublicOnLeave = true;
             connectingLabel = r.name;
@@ -1039,36 +1310,39 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     }
 
     private void startDirectPing() {
-        String h = hostIn.getText().toString();
-        String pRaw = portIn.getText().toString();
+        if (directConnectDialog == null || !directConnectDialog.isShowing() || directConnecting) return;
+        String h = directHostIn.getText().toString();
+        String pRaw = directPortIn.getText().toString();
         String hErr = EdenRoomConfig.hostError(h);
-        if (hErr != null) { hostIn.setError(hErr); hostIn.requestFocus(); return; }
+        if (hErr != null) { directHostIn.setError(hErr); directHostIn.requestFocus(); return; }
         String pErr = EdenRoomConfig.portError(pRaw);
-        if (pErr != null) { portIn.setError(pErr); portIn.requestFocus(); return; }
+        if (pErr != null) { directPortIn.setError(pErr); directPortIn.requestFocus(); return; }
         int port = EdenRoomConfig.parsePort(pRaw);
         String host = h.trim();
         directPinging = true;
-        directPingBtn.setEnabled(false);
-        directPingText.setText("Ping: checking…");
-        directPingText.setTextColor(PUi.col(this, R.color.pn_text_2));
-        directPingText.setVisibility(View.VISIBLE);
+        if (directPingBtn != null) directPingBtn.setEnabled(false);
+        if (directPingText != null) {
+            directPingText.setText("Ping: checking…");
+            directPingText.setTextColor(PUi.col(this, R.color.pn_text_2));
+        }
         launchPing(host, port, rtt -> {
+            if (directConnectDialog == null || !directConnectDialog.isShowing()) return;
             directPinging = false;
-            directPingBtn.setEnabled(true);
-            applyPingText(directPingText, rtt);
-            directPingText.setVisibility(View.VISIBLE);
+            if (directPingBtn != null) directPingBtn.setEnabled(!directConnecting);
+            if (directPingText != null) applyPingText(directPingText, rtt);
         });
     }
 
-    private void cancelDirectPing(boolean hideAll) {
+    private void cancelDirectPing(boolean resetText) {
         boolean was = directPinging;
         if (was) {
             EdenLobbyNative.setPingGen(PING_GEN.incrementAndGet());
             directPinging = false;
         }
-        if (directPingBtn != null) directPingBtn.setEnabled(true);
-        if (directPingText != null && (hideAll || was)) {
-            directPingText.setVisibility(View.GONE);
+        if (directPingBtn != null) directPingBtn.setEnabled(!directConnecting);
+        if (resetText && directPingText != null) {
+            directPingText.setText("Ping: —");
+            directPingText.setTextColor(PUi.col(this, R.color.pn_text_2));
         }
     }
 
@@ -1103,6 +1377,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
 
     private void setPublicModalBusy(boolean busy, String statusMsg) {
         publicModalConnecting = busy;
+        if (publicConfirmDialog != null) publicConfirmDialog.setCanceledOnTouchOutside(!busy);
         if (publicModalUserIn != null) publicModalUserIn.setEnabled(!busy);
         if (publicModalPassIn != null) publicModalPassIn.setEnabled(!busy);
         if (publicModalRePingBtn != null) publicModalRePingBtn.setEnabled(!busy && !publicModalPinging);
@@ -1229,8 +1504,8 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
                 row.addView(makeLockIcon(), llp);
             }
 
-            ImageView fill = PUi.iconButton(this, R.drawable.ic_edit, "Fill " + e.displayName(), PUi.Kind.QUIET,
-                    v -> fillFormFromRecent(e));
+            ImageView fill = PUi.iconButton(this, R.drawable.ic_edit, "Edit " + e.displayName(), PUi.Kind.QUIET,
+                    v -> openDirectConnectSheet(e));
             fill.setImageDrawable(PUi.icon(this, R.drawable.ic_edit, R.color.pn_text_2));
             LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(PUi.dp(this, 36), PUi.dp(this, 36));
             flp.leftMargin = PUi.dp(this, 4);
@@ -1260,19 +1535,21 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     }
 
     private void applyDisconnectedModeUi(EdenLobbyState s) {
-        connectScroll.setVisibility(browsingPublic ? View.GONE : View.VISIBLE);
+        hubScroll.setVisibility(browsingPublic ? View.GONE : View.VISIBLE);
         publicRoot.setVisibility(browsingPublic ? View.VISIBLE : View.GONE);
         lobbyRoot.setVisibility(View.GONE);
         disconnectBtn.setVisibility(View.GONE);
         headerStatusChip.setVisibility(View.GONE);
+        headerUserPill.setVisibility(browsingPublic ? View.GONE : View.VISIBLE);
         publicUrlBtn.setVisibility(browsingPublic ? View.VISIBLE : View.GONE);
         publicRefreshBtn.setVisibility(browsingPublic ? View.VISIBLE : View.GONE);
         setHeaderTitle(browsingPublic ? "Public rooms" : "Eden Room");
 
         String err = s != null ? s.error : "";
-        boolean modalOpen = publicConfirmDialog != null && publicConfirmDialog.isShowing();
+        boolean modalOpen = (publicConfirmDialog != null && publicConfirmDialog.isShowing())
+                || (directConnectDialog != null && directConnectDialog.isShowing());
         if (browsingPublic) {
-            connectErrorBox.setVisibility(View.GONE);
+            hubErrorBox.setVisibility(View.GONE);
             if (!modalOpen && !err.isEmpty()) {
                 publicConnectErrorBox.setText(err);
                 publicConnectErrorBox.setVisibility(View.VISIBLE);
@@ -1281,13 +1558,12 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             }
         } else {
             publicConnectErrorBox.setVisibility(View.GONE);
-            if (!err.isEmpty()) {
-                connectErrorBox.setText(err);
-                connectErrorBox.setVisibility(View.VISIBLE);
+            if (!modalOpen && !err.isEmpty()) {
+                hubErrorBox.setText(err);
+                hubErrorBox.setVisibility(View.VISIBLE);
             } else {
-                connectErrorBox.setVisibility(View.GONE);
+                hubErrorBox.setVisibility(View.GONE);
             }
-            connectBtn.setEnabled(true);
         }
     }
 
@@ -1309,39 +1585,46 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
                 }
             }
             applyDisconnectedModeUi(s);
-            boolean modalOpen = publicConfirmDialog != null && publicConfirmDialog.isShowing();
+            boolean publicModalOpen = publicConfirmDialog != null && publicConfirmDialog.isShowing();
+            boolean directModalOpen = directConnectDialog != null && directConnectDialog.isShowing();
             if (s.state == EdenLobbyState.CONNECTING) {
-                if (modalOpen) {
+                String target = !connectingLabel.isEmpty() ? connectingLabel
+                        : (s.address != null && !s.address.isEmpty() ? s.address : "room");
+                if (publicModalOpen) {
                     dismissConnectingDialog();
-                    String target = !connectingLabel.isEmpty() ? connectingLabel
-                            : (s.address != null && !s.address.isEmpty() ? s.address : "room");
                     setPublicModalBusy(true, "Connecting to " + target + "…");
+                } else if (directModalOpen) {
+                    dismissConnectingDialog();
+                    setDirectModalBusy(true, "Connecting to " + target + "…");
                 } else {
                     showConnectingDialog(s);
                 }
             } else {
                 dismissConnectingDialog();
                 connectingLabel = "";
-                if (modalOpen) {
+                if (publicModalOpen) {
                     setPublicModalBusy(false, null);
-                    if (s.state == EdenLobbyState.FAILED && publicModalErrorBox != null) {
-                        String err = s.error != null && !s.error.isEmpty() ? s.error : "Could not join room.";
-                        publicModalErrorBox.setText(err);
-                        publicModalErrorBox.setVisibility(View.VISIBLE);
-                    }
+                    showModalError(publicModalErrorBox, s);
+                }
+                if (directModalOpen) {
+                    setDirectModalBusy(false, null);
+                    showModalError(directErrorBox, s);
                 }
             }
             return;
         }
 
+        dismissUsernameDialog();
+        dismissDirectConnectDialog();
         dismissPublicConfirmDialog();
         dismissConnectingDialog();
         connectingLabel = "";
         browsingPublic = false;
-        connectErrorBox.setVisibility(View.GONE);
+        hubErrorBox.setVisibility(View.GONE);
         publicConnectErrorBox.setVisibility(View.GONE);
-        connectScroll.setVisibility(View.GONE);
+        hubScroll.setVisibility(View.GONE);
         publicRoot.setVisibility(View.GONE);
+        headerUserPill.setVisibility(View.GONE);
         publicUrlBtn.setVisibility(View.GONE);
         publicRefreshBtn.setVisibility(View.GONE);
         lobbyRoot.setVisibility(View.VISIBLE);
