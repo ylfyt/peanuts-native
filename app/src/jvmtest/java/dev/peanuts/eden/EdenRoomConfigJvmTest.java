@@ -25,6 +25,8 @@ public final class EdenRoomConfigJvmTest {
         check(EdenRoomConfig.hostError("192.168.1.1:24872") != null, "colon in host");
         check(EdenRoomConfig.hostError("http://example.com") != null, "scheme in host");
         check(EdenRoomConfig.hostError("bad..domain") != null, "empty DNS label");
+        check(EdenRoomConfig.hostError("laptop1") != null, "single-label laptop1 rejected");
+        check(EdenRoomConfig.hostError("livingroom") != null, "single-label livingroom rejected");
 
         // Port & username & password checks
         check(EdenRoomConfig.parsePort("") == EdenRoomConfig.DEFAULT_PORT, "blank port -> 24872");

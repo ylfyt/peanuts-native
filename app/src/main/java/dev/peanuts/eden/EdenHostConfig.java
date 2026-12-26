@@ -20,10 +20,6 @@ public final class EdenHostConfig {
             this.label = label;
             this.ip = ip;
         }
-
-        public String formatted(int port) {
-            return label + " " + ip + ":" + port;
-        }
     }
 
     public final String roomName;

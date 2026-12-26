@@ -23,6 +23,16 @@ class Wiring(unittest.TestCase):
         self.assertIn('FOREGROUND_SERVICE_SPECIAL_USE', m)
         self.assertIn('android:foregroundServiceType="specialUse"', m)
         self.assertIn('android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE', m)
+        act_start = m.index('android:name="dev.peanuts.eden.EdenLobbyActivity"')
+        act_block = m[act_start:m.index('/>', act_start)]
+        self.assertIn('android:exported="false"', act_block)
+        self.assertIn('android:launchMode="singleTask"', act_block)
+        self.assertIn('android:name="${applicationId}.EdenJoin"', m)
+        self.assertIn('<data android:scheme="peanuts-eden" android:host="join" />', m)
+        alias_start = m.index('android:name="${applicationId}.EdenJoin"')
+        alias_block = m[alias_start:m.index('</activity-alias>', alias_start)]
+        self.assertIn('android:exported="true"', alias_block)
+        self.assertNotIn('pathPrefix', alias_block)
         svc = src(EDEN / 'EdenRoomService.java')
         self.assertIn('Build.VERSION.SDK_INT >= 34', svc)
         self.assertIn('FOREGROUND_SERVICE_TYPE_SPECIAL_USE', svc)
@@ -65,12 +75,14 @@ class Jvm(unittest.TestCase):
         srcs = [
             APP / 'main/java/dev/peanuts/ctl/Json.java',
             EDEN / 'EdenRoomConfig.java',
+            EDEN / 'EdenRoomCode.java',
             EDEN / 'EdenHostConfig.java',
             EDEN / 'EdenLobbyState.java',
             EDEN / 'EdenPublicRoom.java',
             EDEN / 'EdenPublicLobbyFetch.java',
             EDEN / 'EdenRecentRooms.java',
             TEST / 'EdenRoomConfigJvmTest.java',
+            TEST / 'EdenRoomCodeJvmTest.java',
             TEST / 'EdenHostConfigJvmTest.java',
             TEST / 'EdenLobbyStateJvmTest.java',
             TEST / 'EdenPublicRoomJvmTest.java',
@@ -80,7 +92,7 @@ class Jvm(unittest.TestCase):
             c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', t] + [str(s) for s in srcs],
                                capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stderr)
-            for name in ('EdenRoomConfigJvmTest', 'EdenHostConfigJvmTest', 'EdenLobbyStateJvmTest',
+            for name in ('EdenRoomConfigJvmTest', 'EdenRoomCodeJvmTest', 'EdenHostConfigJvmTest', 'EdenLobbyStateJvmTest',
                          'EdenPublicRoomJvmTest', 'EdenRecentRoomsJvmTest'):
                 r = subprocess.run(['java', '-ea', '-cp', t, f'dev.peanuts.eden.{name}'], capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, f'{name}: {r.stderr}')

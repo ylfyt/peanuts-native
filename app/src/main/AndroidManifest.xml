@@ -48,9 +48,21 @@
             android:name="dev.peanuts.eden.EdenLobbyActivity"
             android:label="Eden Room"
             android:exported="false"
+            android:launchMode="singleTask"
             android:theme="@style/Theme.Peanuts"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
+        <activity-alias
+            android:name="${applicationId}.EdenJoin"
+            android:targetActivity="dev.peanuts.eden.EdenLobbyActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="peanuts-eden" android:host="join" />
+            </intent-filter>
+        </activity-alias>
         <provider android:name="dev.peanuts.online.NextendoProvider" android:authorities="${applicationId}.nextendo" android:exported="false" />   <!-- an online game's beats to Nextendo, made in the launcher's process where the account lives (dev.peanuts.online.OnlineBeat) -->
         <activity android:name="dev.peanuts.companion.CompanionScreen" android:exported="false" android:process=":game" android:taskAffinity="dev.peanuts.companion" android:launchMode="singleInstance" android:excludeFromRecents="true" android:noHistory="true" android:theme="@android:style/Theme.DeviceDefault.NoActionBar.Fullscreen" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density" />   <!-- the companion on the built-in display while Swap screens moved the game (dev.peanuts.screens.Screens, #131) -->
         <activity android:name="dev.peanuts.mii.MiiActivity" android:label="Peanuts Miis" android:exported="false" android:theme="@style/Theme.Peanuts" />   <!-- the player's own Miis (Settings › Miis) -->

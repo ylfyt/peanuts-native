@@ -43,6 +43,9 @@ public final class EdenRoomConfig {
         }
         if (looksNumericIpv4(h)) return ipv4Error(h);
         if (h.startsWith(".") || h.endsWith(".")) return "Enter a valid domain name.";
+        if (h.indexOf('.') < 0 && !h.equalsIgnoreCase("localhost")) {
+            return "Enter a valid IP address or domain name (e.g. play.example.com).";
+        }
         String[] labels = h.split("\\.", -1);
         for (String label : labels) {
             if (label.isEmpty() || label.length() > 63 || label.startsWith("-") || label.endsWith("-")) {
