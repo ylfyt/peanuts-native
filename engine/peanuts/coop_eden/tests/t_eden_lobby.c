@@ -196,7 +196,80 @@ int main(void) {
     }
     uint32_t g2 = 0, m2 = 0;
     assert(coop_eden_ldn_ipv4(game2, &g2, &m2) == 0 && g2 == gip);
+
+    // 5b. Manual disconnect followed by reconnect re-attaches :game promptly
+    eden_lobby_disconnect(l);
+    for (uint64_t dl = mnow() + 2000; mnow() < dl;) {
+        uint32_t tip = 0, tmask = 0;
+        if (coop_eden_ldn_ipv4(game2, &tip, &tmask) != 0) break;
+        struct timespec ts = {0, 10000000};
+        nanosleep(&ts, NULL);
+    }
+    assert(coop_eden_ldn_ipv4(game2, &g2, &m2) != 0);
+
+    uint64_t rt0 = mnow();
+    assert(eden_lobby_connect(l, "127.0.0.1", port, "LobbyGuest", "secretpw", ipc_name) == 0);
+    for (uint64_t dl = rt0 + 2000; mnow() < dl;) {
+        eden_lobby_snapshot(l, snap);
+        uint32_t tip = 0, tmask = 0;
+        if (snap->state == EDEN_LOBBY_CONNECTED && coop_eden_ldn_ipv4(game2, &tip, &tmask) == 0 && tip != 0) {
+            g2 = tip;
+            break;
+        }
+        struct timespec ts = {0, 10000000};
+        nanosleep(&ts, NULL);
+    }
+    assert(snap->state == EDEN_LOBBY_CONNECTED && g2 != 0 && (mnow() - rt0) < 2000);
     coop_eden_destroy(game2);
+
+    // 5c. Fatal refusal over IPC (CE_ID_HOST_KICKED) uses 500 ms backoff (not 10 s);
+    // tested via a local AF_UNIX listener because eden_host ignores kick/close on loopback.
+    char ripc_name[64], ripc_env[80];
+    snprintf(ripc_name, sizeof ripc_name, "peanuts-eden-refuse-%ld", (long)getpid());
+    snprintf(ripc_env, sizeof ripc_env, "ipc:%s", ripc_name);
+    int lfd = ce_ipc_listen(ripc_name);
+    assert(lfd >= 0);
+    setenv("DM_EDEN_ROOM", ripc_env, 1);
+    coop_eden_node *game3 = coop_eden_env_node(&gh);
+    assert(game3 != NULL);
+    int cfd = -1;
+    for (uint64_t dl = mnow() + 2000; cfd < 0 && mnow() < dl;) {
+        cfd = ce_ipc_accept(lfd);
+        if (cfd < 0) { struct timespec ts = {0, 10000000}; nanosleep(&ts, NULL); }
+    }
+    assert(cfd >= 0);
+    uint8_t jpkt[5] = {CE_ID_JOIN_SUCCESS, 192, 168, 1, 5};
+    assert(ce_ipc_send_frame(cfd, jpkt, sizeof jpkt) == 0);
+    for (uint64_t dl = mnow() + 2000; mnow() < dl;) {
+        uint32_t tip = 0, tmask = 0;
+        if (coop_eden_ldn_ipv4(game3, &tip, &tmask) == 0 && tip != 0) break;
+        struct timespec ts = {0, 10000000};
+        nanosleep(&ts, NULL);
+    }
+    assert(coop_eden_ldn_ipv4(game3, &g2, &m2) == 0 && g2 != 0);
+
+    uint64_t refuse_t0 = mnow();
+    uint8_t kpkt[1] = {CE_ID_HOST_KICKED};
+    assert(ce_ipc_send_frame(cfd, kpkt, sizeof kpkt) == 0);
+    for (uint64_t dl = refuse_t0 + 2000; mnow() < dl;) {
+        uint32_t tip = 0, tmask = 0;
+        if (coop_eden_ldn_ipv4(game3, &tip, &tmask) != 0) break;
+        struct timespec ts = {0, 10000000};
+        nanosleep(&ts, NULL);
+    }
+    assert(coop_eden_ldn_ipv4(game3, &g2, &m2) != 0);
+    close(cfd);
+
+    int cfd2 = -1;
+    for (uint64_t dl = refuse_t0 + 2000; cfd2 < 0 && mnow() < dl;) {
+        cfd2 = ce_ipc_accept(lfd);
+        if (cfd2 < 0) { struct timespec ts = {0, 10000000}; nanosleep(&ts, NULL); }
+    }
+    uint64_t refuse_ms = mnow() - refuse_t0;
+    assert(cfd2 >= 0 && refuse_ms >= 400 && refuse_ms < 2000);
+    close(cfd2);
+    close(lfd);
+    coop_eden_destroy(game3);
 
     eden_lobby_disconnect(l);
     eden_lobby_snapshot(l, snap);

@@ -63,6 +63,8 @@ class Wiring(unittest.TestCase):
         self.assertIn('EdenRoomTab.fill(a, box, v -> style(a, v))', mp)
         pm = src(APP / 'main/java/dev/peanuts/play/PlayMode.java')
         self.assertIn('public static boolean inEdenMode()', pm)
+        ov = src(EDEN / 'EdenInGameOverlay.java')
+        self.assertIn('Context.BIND_AUTO_CREATE', ov)
 
     def test_library_hands_scanned_title_ids_to_eden(self):
         lib = src(APP / 'main/java/dev/peanuts/ui/Library.java')

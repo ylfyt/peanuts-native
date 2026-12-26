@@ -40,10 +40,12 @@ public final class EdenRoomTab extends LinearLayout implements EdenRoomService.L
     private boolean watching;
     private boolean styled;
     private EdenLobbyState last;
+    private boolean lastCanReconnect;
+    private boolean lastIsHost;
 
     private final TextView roomTitle, roomSub;
     private final LinearLayout actionsRow, playersBox, chatBox;
-    private final Button sendBtn, disconnectBtn;
+    private final Button sendBtn, disconnectBtn, reconnectBtn;
 
     public static void fill(Context c, LinearLayout box, Consumer<View> style) {
         box.addView(new EdenRoomTab(c, style), new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -76,6 +78,15 @@ public final class EdenRoomTab extends LinearLayout implements EdenRoomService.L
         disconnectBtn.setOnClickListener(v -> confirmDisconnect());
         actionsRow.addView(disconnectBtn, new LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         addView(actionsRow, wrapGap(c, 12));
+
+        reconnectBtn = new Button(c);
+        reconnectBtn.setText("Reconnect");
+        reconnectBtn.setOnClickListener(v -> {
+            if (overlay == null) return;
+            reconnectBtn.setEnabled(false);
+            if (!overlay.reconnect()) reconnectBtn.setEnabled(true);
+        });
+        addView(reconnectBtn, wrapGap(c, 12));
 
         addView(sectionHead(c, "PLAYERS"), wrapGap(c, 6));
         playersBox = new LinearLayout(c);
@@ -124,11 +135,15 @@ public final class EdenRoomTab extends LinearLayout implements EdenRoomService.L
         post(() -> {
             if (!isAttachedToWindow()) return;
             EdenLobbyState s = state != null ? state : EdenLobbyState.off();
-            boolean sameContent = last != null && s.version == last.version && s.state == last.state;
+            boolean isHost = overlay != null && overlay.isHosting();
+            boolean canReconnect = overlay != null && overlay.canReconnect();
+            boolean sameContent = last != null && s.version == last.version && s.state == last.state
+                    && isHost == lastIsHost && canReconnect == lastCanReconnect;
             if (sameContent) {
                 if (s.rttMs != last.rttMs) {
-                    renderSubtitle(s, overlay != null && overlay.isHosting());
+                    renderSubtitle(s, isHost, canReconnect);
                 }
+                if (!s.isSessionOpen() && canReconnect) reconnectBtn.setEnabled(true);
                 last = s;
                 return;
             }
@@ -148,7 +163,7 @@ public final class EdenRoomTab extends LinearLayout implements EdenRoomService.L
         }
     }
 
-    private void renderSubtitle(EdenLobbyState s, boolean isHost) {
+    private void renderSubtitle(EdenLobbyState s, boolean isHost, boolean canReconnect) {
         if (s.state == EdenLobbyState.CONNECTED) {
             roomSub.setTextColor(Look.QUIET);
             if (isHost) {
@@ -170,18 +185,27 @@ public final class EdenRoomTab extends LinearLayout implements EdenRoomService.L
         } else if (s.state == EdenLobbyState.RECONNECTING) {
             roomSub.setText(!s.error.isEmpty() ? s.error : "Reconnecting\u2026");
             roomSub.setTextColor(Look.YELLOW);
+        } else if (!s.error.isEmpty()) {
+            roomSub.setText(s.error);
+            roomSub.setTextColor(Look.BAD);
+        } else if (canReconnect) {
+            roomSub.setText("Disconnected from room. Tap Reconnect to rejoin.");
+            roomSub.setTextColor(Look.QUIET);
         } else {
-            roomSub.setText(!s.error.isEmpty() ? s.error : "Not in a room. Return to Library to rejoin or switch to Local.");
+            roomSub.setText("Not in a room. Return to Library to rejoin or switch to Local.");
             roomSub.setTextColor(Look.BAD);
         }
     }
 
     private void render(EdenLobbyState s) {
         if (s == null) s = EdenLobbyState.off();
+        boolean isHost = overlay != null && overlay.isHosting();
+        boolean canReconnect = overlay != null && overlay.canReconnect();
         last = s;
+        lastIsHost = isHost;
+        lastCanReconnect = canReconnect;
 
         String title = !s.roomName.isEmpty() ? s.roomName : !s.address.isEmpty() ? s.address : "Room";
-        boolean isHost = overlay != null && overlay.isHosting();
         if (s.state == EdenLobbyState.CONNECTED) {
             String count = s.slots > 0 ? s.members.size() + "/" + s.slots : String.valueOf(s.members.size());
             roomTitle.setText(isHost ? title : title + " (" + count + ")");
@@ -190,11 +214,14 @@ public final class EdenRoomTab extends LinearLayout implements EdenRoomService.L
         } else {
             roomTitle.setText("Disconnected");
         }
-        renderSubtitle(s, isHost);
+        renderSubtitle(s, isHost, canReconnect);
 
         boolean open = s.isSessionOpen();
         actionsRow.setVisibility(open ? VISIBLE : GONE);
         sendBtn.setEnabled(s.state == EdenLobbyState.CONNECTED);
+        boolean showReconnect = !open && canReconnect;
+        reconnectBtn.setVisibility(showReconnect ? VISIBLE : GONE);
+        if (showReconnect) reconnectBtn.setEnabled(true);
 
         playersBox.removeAllViews();
         if (s.members.isEmpty()) {

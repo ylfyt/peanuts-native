@@ -130,7 +130,7 @@ static void on_receive(coop_eden_node *n, net_t *t, const uint8_t *m, size_t len
         } else {
             drop(n, t, why);
         }
-        t->retry_at = now_ms() + 10000;
+        t->retry_at = now_ms() + (n->ipc[0] ? 500 : 10000);
     }
     }
 }

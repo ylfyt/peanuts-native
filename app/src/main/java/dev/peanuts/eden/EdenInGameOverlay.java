@@ -2,6 +2,7 @@ package dev.peanuts.eden;
 
 import android.app.Activity;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
 import android.content.ServiceConnection;
 import android.os.Bundle;
@@ -13,6 +14,7 @@ import android.os.Messenger;
 import android.os.RemoteException;
 import android.os.SystemClock;
 
+import java.util.Collections;
 import java.util.concurrent.CopyOnWriteArraySet;
 
 import dev.peanuts.build.ShaderCapture;
@@ -37,6 +39,7 @@ public final class EdenInGameOverlay {
     private Messenger service;
     private volatile EdenLobbyState lobbyState = EdenLobbyState.off();
     private volatile boolean hosting;
+    private volatile boolean canReconnect;
     private final CopyOnWriteArraySet<EdenRoomService.Listener> listeners = new CopyOnWriteArraySet<>();
 
     private final Messenger clientMessenger = new Messenger(new Handler(Looper.getMainLooper()) {
@@ -45,6 +48,7 @@ public final class EdenInGameOverlay {
                 Bundle b = msg.getData();
                 String text = b != null ? b.getString("room", "offline") : "offline";
                 hosting = b != null && b.getBoolean("hosting", false);
+                canReconnect = b != null && b.getBoolean("can_reconnect", false);
                 updateHud(msg.arg1, text);
                 if (b != null && b.containsKey("snapshot")) {
                     lobbyState = EdenLobbyState.parse(b.getString("snapshot"));
@@ -52,6 +56,11 @@ public final class EdenInGameOverlay {
                 } else if (msg.arg1 == EdenLobbyState.OFF) {
                     hosting = false;
                     lobbyState = EdenLobbyState.off();
+                    for (EdenRoomService.Listener l : listeners) l.onLobbyState(lobbyState);
+                } else if (msg.arg1 == EdenLobbyState.FAILED) {
+                    hosting = false;
+                    lobbyState = new EdenLobbyState(EdenLobbyState.FAILED, 0, "", "", 0, "", "", "", -1,
+                            Collections.emptyList(), Collections.emptyList());
                     for (EdenRoomService.Listener l : listeners) l.onLobbyState(lobbyState);
                 }
             }
@@ -72,6 +81,7 @@ public final class EdenInGameOverlay {
         @Override public void onServiceDisconnected(ComponentName name) {
             service = null;
             hosting = false;
+            canReconnect = false;
             lobbyState = EdenLobbyState.off();
             updateHud(EdenLobbyState.OFF, "offline");
             for (EdenRoomService.Listener l : listeners) l.onLobbyState(lobbyState);
@@ -111,6 +121,15 @@ public final class EdenInGameOverlay {
         return hosting;
     }
 
+    public boolean canReconnect() {
+        return canReconnect;
+    }
+
+    public boolean reconnect() {
+        if (service == null || !canReconnect) return false;
+        return sendToService(EdenRoomService.MSG_RECONNECT, 0, null);
+    }
+
     public void addListener(EdenRoomService.Listener l) {
         if (l == null) return;
         boolean first = listeners.isEmpty();
@@ -142,8 +161,12 @@ public final class EdenInGameOverlay {
     }
 
     public void disconnect() {
+        boolean wasHosting = hosting;
         if (!sendToService(EdenRoomService.MSG_DISCONNECT, 0, null)) {
             EdenRoomService.disconnect(activity);
+            canReconnect = false;
+        } else if (wasHosting) {
+            canReconnect = false;
         }
         hosting = false;
         lobbyState = EdenLobbyState.off();
@@ -181,7 +204,8 @@ public final class EdenInGameOverlay {
 
     private void bind() {
         try {
-            bound = activity.bindService(new Intent(activity, EdenRoomService.class), conn, 0);
+            // BIND_AUTO_CREATE keeps EdenRoomService bound across stopSelf() on FAILED/MSG_DISCONNECT so in-game Reconnect works.
+            bound = activity.bindService(new Intent(activity, EdenRoomService.class), conn, Context.BIND_AUTO_CREATE);
             if (!bound) updateHud(EdenLobbyState.OFF, "offline");
         } catch (RuntimeException e) {
             updateHud(EdenLobbyState.OFF, "offline");

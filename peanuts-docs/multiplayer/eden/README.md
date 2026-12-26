@@ -84,7 +84,7 @@ GameActivity (:game process)
 
 ## TODO
 
-- [ ] **E1** In-Game 1-Tap Reconnect ([plan](plans/E1-ingame-reconnect.md))
+- [x] **E1** In-Game 1-Tap Reconnect ([plan](plans/E1-ingame-reconnect.md))
 - [ ] **E2** Native C Tests in `tests/test_eden.py` ([plan](plans/E2-native-tests.md))
 - [ ] **E3** LAN mDNS Discovery (`_peanuts-eden._udp`, optional) ([plan](plans/E3-lan-mdns.md))
 - [ ] **E4** GitHub Actions APK Release ([plan](plans/E4-release-ci.md))

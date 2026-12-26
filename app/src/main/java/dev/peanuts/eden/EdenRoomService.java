@@ -54,6 +54,7 @@ public final class EdenRoomService extends Service {
     public static final int MSG_SET_GAME = 4;
     public static final int MSG_SEND_CHAT = 5;
     public static final int MSG_DISCONNECT = 6;
+    public static final int MSG_RECONNECT = 7;
 
     public interface Listener {
         void onLobbyState(EdenLobbyState state);
@@ -77,11 +78,35 @@ public final class EdenRoomService extends Service {
     private String activeHost = "";
     private int activePort;
     private int activeSlots;
+    private String activeNick = "";
     private String activePass = "";
     private boolean activePublic;
     private String lastLiveIpc;
     private boolean recentWritten;
     private String recentRoomName = "";
+
+    private boolean canReconnectTarget() {
+        return !hosting && !activeHost.isEmpty();
+    }
+
+    private void clearActiveTarget() {
+        activeHost = "";
+        activePort = 0;
+        activeNick = "";
+        activePass = "";
+        activePublic = false;
+    }
+
+    private static String cleanField(String s) {
+        if (s == null || s.isEmpty()) return "";
+        return s.replace('\t', ' ').replace('\r', ' ').replace('\n', ' ');
+    }
+
+    private static String headerSnapshot(EdenLobbyState s) {
+        return "H\t" + s.state + "\t" + s.slots + "\t" + cleanField(s.roomName) + "\t" + cleanField(s.error)
+                + "\t" + s.version + "\t" + cleanField(s.address) + "\t" + cleanField(s.nick)
+                + "\t" + cleanField(s.fakeIp) + "\t" + s.rttMs + "\n";
+    }
 
     private final Messenger serviceMessenger = new Messenger(new Handler(Looper.getMainLooper()) {
         @Override public void handleMessage(Message msg) {
@@ -92,13 +117,13 @@ public final class EdenRoomService extends Service {
                     if (inited && b != null) {
                         EdenLobbyNative.setGame(b.getString("game_name", ""), b.getLong("title_id", 0L), b.getString("game_version", ""));
                     }
-                    pushToClient(msg.replyTo, currentState, currentRaw, hosting, watchedClients.contains(msg.replyTo));
+                    pushToClient(msg.replyTo, currentState, currentRaw, hosting, canReconnectTarget(), watchedClients.contains(msg.replyTo));
                     break;
                 case MSG_WATCH:
                     if (msg.replyTo == null) break;
                     if (msg.arg1 != 0) {
                         if (!watchedClients.contains(msg.replyTo)) watchedClients.add(msg.replyTo);
-                        pushToClient(msg.replyTo, currentState, currentRaw, hosting, true);
+                        pushToClient(msg.replyTo, currentState, currentRaw, hosting, canReconnectTarget(), true);
                     } else {
                         watchedClients.remove(msg.replyTo);
                     }
@@ -115,7 +140,26 @@ public final class EdenRoomService extends Service {
                     }
                     break;
                 case MSG_DISCONNECT:
-                    stopAll();
+                    stopAll(false);
+                    break;
+                case MSG_RECONNECT:
+                    if (pendingConnect || currentState.isSessionOpen() || !canReconnectTarget()) {
+                        if (!currentState.isSessionOpen() && msg.replyTo != null) {
+                            pushToClient(msg.replyTo, currentState, currentRaw, hosting, canReconnectTarget(),
+                                    watchedClients.contains(msg.replyTo));
+                        }
+                        break;
+                    }
+                    if (EdenRoomService.connect(EdenRoomService.this, activeHost, activePort, activeNick, activePass, activePublic)) {
+                        pendingConnect = true;
+                    } else {
+                        currentState = new EdenLobbyState(EdenLobbyState.FAILED, 0, "",
+                                "Could not reconnect. Return to Library to rejoin.",
+                                currentState.version + 1, activeHost + ":" + activePort, activeNick, "", -1,
+                                Collections.emptyList(), Collections.emptyList());
+                        currentRaw = headerSnapshot(currentState);
+                        dispatchState(currentState, currentRaw, false);
+                    }
                     break;
                 default:
                     break;
@@ -308,10 +352,7 @@ public final class EdenRoomService extends Service {
         opGen++;
         hosting = false;
         pendingConnect = false;
-        activeHost = "";
-        activePort = 0;
-        activePass = "";
-        activePublic = false;
+        clearActiveTarget();
         lastLiveIpc = null;
         EdenRoom.setLiveIpc(this, null);
         currentRaw = "";
@@ -329,15 +370,12 @@ public final class EdenRoomService extends Service {
         stopSelf();
     }
 
-    private void stopAll() {
+    private void stopAll(boolean clearTarget) {
         opGen++;
         pendingConnect = false;
         boolean wasHosting = hosting;
         hosting = false;
-        activeHost = "";
-        activePort = 0;
-        activePass = "";
-        activePublic = false;
+        if (clearTarget) clearActiveTarget();
         recentWritten = false;
         recentRoomName = "";
         lastLiveIpc = null;
@@ -395,22 +433,24 @@ public final class EdenRoomService extends Service {
     }
 
     private void dispatchState(EdenLobbyState s, String raw, boolean isHost) {
+        boolean canReconnect = canReconnectTarget();
         for (Listener l : LISTENERS) l.onLobbyState(s);
         for (int i = gameClients.size() - 1; i >= 0; i--) {
             Messenger c = gameClients.get(i);
-            if (!pushToClient(c, s, raw, isHost, watchedClients.contains(c))) {
+            if (!pushToClient(c, s, raw, isHost, canReconnect, watchedClients.contains(c))) {
                 gameClients.remove(i);
                 watchedClients.remove(c);
             }
         }
     }
 
-    private static boolean pushToClient(Messenger client, EdenLobbyState s, String raw, boolean isHost, boolean includeSnapshot) {
+    private static boolean pushToClient(Messenger client, EdenLobbyState s, String raw, boolean isHost, boolean canReconnect, boolean includeSnapshot) {
         if (client == null) return false;
         Message m = Message.obtain(null, MSG_STATUS, s.state, s.slots);
         Bundle b = new Bundle();
         b.putString("room", s.roomHudText(isHost));
         b.putBoolean("hosting", isHost);
+        b.putBoolean("can_reconnect", canReconnect);
         if (includeSnapshot) b.putString("snapshot", raw != null ? raw : "");
         m.setData(b);
         try {
@@ -424,7 +464,7 @@ public final class EdenRoomService extends Service {
     @Override public int onStartCommand(Intent i, int flags, int startId) {
         String action = i != null ? i.getAction() : null;
         if (ACTION_DISCONNECT.equals(action)) {
-            stopAll();
+            stopAll(true);
             return START_NOT_STICKY;
         }
         if (ACTION_REPOST_NOTE.equals(action)) {
@@ -449,10 +489,9 @@ public final class EdenRoomService extends Service {
             final int gen = ++opGen;
             pendingConnect = true;
             hosting = true;
-            activeHost = "";
+            clearActiveTarget();
             activePort = port;
             activePass = pass != null ? pass : "";
-            activePublic = false;
             recentWritten = false;
             recentRoomName = "";
             String ipc = EdenRoom.ipcSocketName(this);
@@ -501,14 +540,15 @@ public final class EdenRoomService extends Service {
             String pass = i.getStringExtra(EXTRA_PASS);
             activeHost = host != null ? host : "";
             activePort = port;
+            activeNick = nick != null ? nick : "";
             activePass = pass != null ? pass : "";
             activePublic = i.getBooleanExtra(EXTRA_PUBLIC, false);
             recentWritten = false;
             recentRoomName = "";
             String ipc = EdenRoom.ipcSocketName(this);
-            currentRaw = "";
             currentState = new EdenLobbyState(EdenLobbyState.CONNECTING, 0, "", "", currentState.version + 1,
-                    host + ":" + port, nick, "", -1, Collections.emptyList(), Collections.emptyList());
+                    activeHost + ":" + port, activeNick, "", -1, Collections.emptyList(), Collections.emptyList());
+            currentRaw = headerSnapshot(currentState);
             lastLiveIpc = ipc;
             EdenRoom.setLiveIpc(this, ipc);
             dispatchState(currentState, currentRaw, false);
@@ -518,7 +558,7 @@ public final class EdenRoomService extends Service {
                 UI.post(() -> {
                     if (destroyed || gen != opGen) return;
                     pendingConnect = false;
-                    if (r != 0) stopAll();
+                    if (r != 0) stopAll(true);
                     else refreshState();
                 });
             });
@@ -542,6 +582,7 @@ public final class EdenRoomService extends Service {
         pendingConnect = false;
         boolean wasHosting = hosting;
         hosting = false;
+        clearActiveTarget();
         lastLiveIpc = null;
         EdenRoom.setLiveIpc(this, null);
         currentRaw = "";
