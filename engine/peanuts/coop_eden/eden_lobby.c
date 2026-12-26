@@ -113,7 +113,33 @@ typedef struct {
     int fatal;
     uint64_t deadline;
     uint64_t retry_at;
+    uint64_t rtt_next_ms;
 } lnet_t;
+
+static int read_peer_rtt(const ENetPeer *peer) {
+    // ENet initializes roundTripTime to 500 and sets lastReceiveTime >= 1 only after timing a real ACK.
+    if (!peer || peer->lastReceiveTime == 0) return -1;
+    enet_uint32 r = peer->roundTripTime;
+    if (r < 1) return 1;
+    return r > (enet_uint32)INT_MAX ? INT_MAX : (int)r;
+}
+
+static void update_rtt(eden_lobby *l, lnet_t *t, uint64_t now) {
+    if (now < t->rtt_next_ms) return;
+    int rtt = read_peer_rtt(t->peer);
+    if (rtt < 0) return;
+    t->rtt_next_ms = now + 2000;
+    int changed = 0;
+    uint64_t ver = 0;
+    pthread_mutex_lock(&l->mu);
+    if (l->snap.state == EDEN_LOBBY_CONNECTED && l->snap.rtt_ms != rtt) {
+        l->snap.rtt_ms = rtt;
+        ver = l->snap.version;
+        changed = 1;
+    }
+    pthread_mutex_unlock(&l->mu);
+    if (changed) notify_cb(l, ver);
+}
 
 static void close_ipc_client(lnet_t *t) {
     if (t->ipc_fd >= 0) { close(t->ipc_fd); t->ipc_fd = -1; }
@@ -248,8 +274,10 @@ static void fail_session(eden_lobby *l, lnet_t *t, const char *err) {
     uint8_t close_pkt[1] = {CE_ID_CLOSE_ROOM};
     ipc_send_safe(t, close_pkt, sizeof close_pkt);
     t->fatal = 1;
+    t->rtt_next_ms = 0;
     pthread_mutex_lock(&l->mu);
     l->snap.state = EDEN_LOBBY_FAILED;
+    l->snap.rtt_ms = -1;
     snprintf(l->snap.error, sizeof l->snap.error, "%s", err);
     push_chat_locked(l, 1, "", err);
     uint64_t ver = bump_locked(l);
@@ -265,9 +293,11 @@ static void drop_session(eden_lobby *l, lnet_t *t, const char *why) {
         fail_session(l, t, why);
         return;
     }
+    t->rtt_next_ms = 0;
     pthread_mutex_lock(&l->mu);
     int was_joined = l->snap.state == EDEN_LOBBY_CONNECTED;
     l->snap.state = EDEN_LOBBY_RECONNECTING;
+    l->snap.rtt_ms = -1;
     snprintf(l->snap.error, sizeof l->snap.error, "%s", why);
     if (was_joined) push_chat_locked(l, 1, "", why);
     uint64_t ver = bump_locked(l);
@@ -291,10 +321,13 @@ static void on_receive(eden_lobby *l, lnet_t *t, const uint8_t *m, size_t len) {
         ce_r r = {m, len, 1, 0}; uint8_t ip[4]; ce_cr_raw(&r, ip, 4);
         if (r.bad) break;
         t->ever_joined = 1;
+        int rtt = read_peer_rtt(t->peer);
+        t->rtt_next_ms = rtt > 0 ? now_ms() + 2000 : 0;
         pthread_mutex_lock(&l->mu);
         memcpy(l->snap.fake_ip, ip, 4);
         int was_reconn = l->snap.state == EDEN_LOBBY_RECONNECTING;
         l->snap.state = EDEN_LOBBY_CONNECTED;
+        l->snap.rtt_ms = rtt;
         l->snap.error[0] = 0;
         if (was_reconn) push_chat_locked(l, 1, "", "Reconnected to the room.");
         uint64_t ver = bump_locked(l);
@@ -475,6 +508,7 @@ static void *lobby_main(void *arg) {
             if (t.fatal || atomic_load(&l->stop)) break;
             got = enet_host_check_events(t.client, &ev);
         }
+        if (!t.fatal && !atomic_load(&l->stop)) update_rtt(l, &t, now_ms());
 
         lmsg_t *m = take_q(l);
         for (lmsg_t *cur = m; cur; cur = cur->next) {
@@ -520,6 +554,7 @@ eden_lobby *eden_lobby_create(eden_lobby_cb cb, void *user) {
     eden_lobby *l = calloc(1, sizeof *l);
     if (!l) return NULL;
     l->cb = cb; l->user = user;
+    l->snap.rtt_ms = -1;
     pthread_mutex_init(&l->mu, NULL);
     pthread_mutex_init(&l->q_mu, NULL);
     return l;
@@ -548,6 +583,7 @@ int eden_lobby_connect(eden_lobby *l, const char *host, uint16_t port, const cha
     uint64_t saved_tid = l->title_id;
     snprintf(saved_gver, sizeof saved_gver, "%s", l->game_version);
     memset(&l->snap, 0, sizeof l->snap);
+    l->snap.rtt_ms = -1;
     free(l->last_room_pkt); l->last_room_pkt = NULL; l->last_room_len = 0;
     l->last_self_chat[0] = 0;
 
@@ -588,6 +624,7 @@ void eden_lobby_disconnect(eden_lobby *l) {
     stop_thread(l);
     pthread_mutex_lock(&l->mu);
     memset(&l->snap, 0, sizeof l->snap);
+    l->snap.rtt_ms = -1;
     free(l->last_room_pkt); l->last_room_pkt = NULL; l->last_room_len = 0;
     l->snap.state = EDEN_LOBBY_OFF;
     uint64_t ver = bump_locked(l);

@@ -79,6 +79,7 @@ public final class EdenRoomService extends Service {
     private int activeSlots;
     private String activePass = "";
     private boolean activePublic;
+    private String lastLiveIpc;
     private boolean recentWritten;
     private String recentRoomName = "";
 
@@ -311,11 +312,12 @@ public final class EdenRoomService extends Service {
         activePort = 0;
         activePass = "";
         activePublic = false;
+        lastLiveIpc = null;
         EdenRoom.setLiveIpc(this, null);
         currentRaw = "";
         currentState = new EdenLobbyState(EdenLobbyState.FAILED, 0, "",
                 errorMsg != null && !errorMsg.isEmpty() ? errorMsg : "Could not start room server.",
-                currentState.version + 1, "", "", "", Collections.emptyList(), Collections.emptyList());
+                currentState.version + 1, "", "", "", -1, Collections.emptyList(), Collections.emptyList());
         dispatchState(currentState, currentRaw, false);
         stopHostForeground();
         if (inited) {
@@ -338,6 +340,7 @@ public final class EdenRoomService extends Service {
         activePublic = false;
         recentWritten = false;
         recentRoomName = "";
+        lastLiveIpc = null;
         EdenRoom.setLiveIpc(this, null);
         currentRaw = "";
         currentState = EdenLobbyState.off();
@@ -354,6 +357,7 @@ public final class EdenRoomService extends Service {
 
     private void refreshState() {
         if (destroyed || pendingConnect || !currentState.isSessionOpen()) return;
+        EdenLobbyState prev = currentState;
         String raw = inited ? EdenLobbyNative.snapshot() : "";
         EdenLobbyState next = inited ? EdenLobbyState.parse(raw) : EdenLobbyState.off();
         currentRaw = raw;
@@ -367,13 +371,19 @@ public final class EdenRoomService extends Service {
             }
         }
         if (next.isSessionOpen()) {
-            EdenRoom.setLiveIpc(this, EdenRoom.ipcSocketName(this));
+            String ipc = EdenRoom.ipcSocketName(this);
+            if (!ipc.equals(lastLiveIpc)) {
+                lastLiveIpc = ipc;
+                EdenRoom.setLiveIpc(this, ipc);
+            }
+            if (next.version == prev.version && next.state == prev.state && (hosting || next.rttMs == prev.rttMs)) return;
             if (hosting && next.state == EdenLobbyState.CONNECTED) {
                 updateHostNoteIfChanged(next.roomName, next.members.size(), next.slots);
             }
         } else {
             boolean wasHosting = hosting;
             hosting = false;
+            lastLiveIpc = null;
             EdenRoom.setLiveIpc(this, null);
             stopHostForeground();
             if (wasHosting && inited) IO.execute(EdenLobbyNative::hostStop);
@@ -399,7 +409,7 @@ public final class EdenRoomService extends Service {
         if (client == null) return false;
         Message m = Message.obtain(null, MSG_STATUS, s.state, s.slots);
         Bundle b = new Bundle();
-        b.putString("room", s.roomHudText());
+        b.putString("room", s.roomHudText(isHost));
         b.putBoolean("hosting", isHost);
         if (includeSnapshot) b.putString("snapshot", raw != null ? raw : "");
         m.setData(b);
@@ -448,7 +458,8 @@ public final class EdenRoomService extends Service {
             String ipc = EdenRoom.ipcSocketName(this);
             currentRaw = "";
             currentState = new EdenLobbyState(EdenLobbyState.CONNECTING, slots, roomName != null ? roomName : "", "",
-                    currentState.version + 1, "127.0.0.1:" + port, nick, "", Collections.emptyList(), Collections.emptyList());
+                    currentState.version + 1, "127.0.0.1:" + port, nick, "", -1, Collections.emptyList(), Collections.emptyList());
+            lastLiveIpc = ipc;
             EdenRoom.setLiveIpc(this, ipc);
             dispatchState(currentState, currentRaw, true);
             IO.execute(() -> {
@@ -497,7 +508,8 @@ public final class EdenRoomService extends Service {
             String ipc = EdenRoom.ipcSocketName(this);
             currentRaw = "";
             currentState = new EdenLobbyState(EdenLobbyState.CONNECTING, 0, "", "", currentState.version + 1,
-                    host + ":" + port, nick, "", Collections.emptyList(), Collections.emptyList());
+                    host + ":" + port, nick, "", -1, Collections.emptyList(), Collections.emptyList());
+            lastLiveIpc = ipc;
             EdenRoom.setLiveIpc(this, ipc);
             dispatchState(currentState, currentRaw, false);
             IO.execute(() -> {
@@ -530,6 +542,7 @@ public final class EdenRoomService extends Service {
         pendingConnect = false;
         boolean wasHosting = hosting;
         hosting = false;
+        lastLiveIpc = null;
         EdenRoom.setLiveIpc(this, null);
         currentRaw = "";
         currentState = EdenLobbyState.off();
@@ -547,6 +560,7 @@ public final class EdenRoomService extends Service {
     @Override public void onDestroy() {
         destroyed = true;
         hosting = false;
+        lastLiveIpc = null;
         EdenRoom.setLiveIpc(this, null);
         stopHostForeground();
         if (inited && currentState.isSessionOpen()) {

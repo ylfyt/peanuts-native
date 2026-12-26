@@ -73,11 +73,13 @@ public final class EdenLobbyState {
     public final String address;
     public final String nick;
     public final String fakeIp;
+    public final int rttMs;
     public final List<Member> members;
     public final List<ChatItem> chat;
 
     public EdenLobbyState(int state, int slots, String roomName, String error, long version,
-                          String address, String nick, String fakeIp, List<Member> members, List<ChatItem> chat) {
+                          String address, String nick, String fakeIp, int rttMs,
+                          List<Member> members, List<ChatItem> chat) {
         this.state = state;
         this.slots = slots;
         this.roomName = roomName == null ? "" : roomName;
@@ -86,12 +88,25 @@ public final class EdenLobbyState {
         this.address = address == null ? "" : address;
         this.nick = nick == null ? "" : nick;
         this.fakeIp = fakeIp == null ? "" : fakeIp;
+        this.rttMs = normalizeRtt(rttMs);
         this.members = Collections.unmodifiableList(members);
         this.chat = Collections.unmodifiableList(chat);
     }
 
     public static EdenLobbyState off() {
-        return new EdenLobbyState(OFF, 0, "", "", 0, "", "", "", Collections.emptyList(), Collections.emptyList());
+        return new EdenLobbyState(OFF, 0, "", "", 0, "", "", "", -1, Collections.emptyList(), Collections.emptyList());
+    }
+
+    /** Returns {@code -1} (none), {@code 0} (<=50 ms green), {@code 1} (51-150 ms amber), or {@code 2} (>150 ms red). */
+    public static int pingTier(int rttMs) {
+        if (rttMs <= 0) return -1;
+        if (rttMs <= 50) return 0;
+        if (rttMs <= 150) return 1;
+        return 2;
+    }
+
+    private static int normalizeRtt(int v) {
+        return v > 0 ? v : -1;
     }
 
     public boolean isSessionOpen() {
@@ -111,10 +126,12 @@ public final class EdenLobbyState {
         }
     }
 
-    public String roomHudText() {
+    public String roomHudText(boolean hosting) {
         switch (state) {
-            case CONNECTED:
-                return slots > 0 ? members.size() + "/" + slots : String.valueOf(members.size());
+            case CONNECTED: {
+                String base = slots > 0 ? members.size() + "/" + slots : String.valueOf(members.size());
+                return (!hosting && rttMs > 0) ? base + " \u00b7 " + rttMs + "ms" : base;
+            }
             case CONNECTING:
             case RECONNECTING:
                 return "reconnecting";
@@ -125,7 +142,7 @@ public final class EdenLobbyState {
 
     public static EdenLobbyState parse(String raw) {
         if (raw == null || raw.isEmpty()) return off();
-        int state = OFF, slots = 0;
+        int state = OFF, slots = 0, rttMs = -1;
         String roomName = "", error = "", address = "", nick = "", fakeIp = "";
         long version = 0;
         List<Member> members = new ArrayList<>();
@@ -148,6 +165,9 @@ public final class EdenLobbyState {
                             nick = p[7];
                             fakeIp = p[8];
                         }
+                        if (p.length >= 10) {
+                            rttMs = normalizeRtt(parseInt(p[9], -1));
+                        }
                     }
                     break;
                 case "M":
@@ -160,7 +180,7 @@ public final class EdenLobbyState {
                     break;
             }
         }
-        return new EdenLobbyState(state, slots, roomName, error, version, address, nick, fakeIp, members, chat);
+        return new EdenLobbyState(state, slots, roomName, error, version, address, nick, fakeIp, rttMs, members, chat);
     }
 
     private static int parseInt(String s, int fallback) {

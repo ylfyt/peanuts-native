@@ -3,7 +3,10 @@ package dev.peanuts.eden;
 import android.content.Context;
 import android.graphics.Typeface;
 import android.text.InputType;
+import android.text.SpannableString;
+import android.text.Spanned;
 import android.text.TextUtils;
+import android.text.style.ForegroundColorSpan;
 import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
@@ -29,6 +32,7 @@ import dev.peanuts.ui.Sheet;
  */
 public final class EdenRoomTab extends LinearLayout implements EdenRoomService.Listener {
     private static final int CHAT_SHOW_MAX = 30;
+    private static final int PING_GOOD = 0xFF81C784;
 
     private final Consumer<View> style;
     private EdenInGameOverlay overlay;
@@ -119,13 +123,57 @@ public final class EdenRoomTab extends LinearLayout implements EdenRoomService.L
     @Override public void onLobbyState(EdenLobbyState state) {
         post(() -> {
             if (!isAttachedToWindow()) return;
-            if (last != null && state != null && state.version == last.version && state.state == last.state) return;
-            render(state);
+            EdenLobbyState s = state != null ? state : EdenLobbyState.off();
+            boolean sameContent = last != null && s.version == last.version && s.state == last.state;
+            if (sameContent) {
+                if (s.rttMs != last.rttMs) {
+                    renderSubtitle(s, overlay != null && overlay.isHosting());
+                }
+                last = s;
+                return;
+            }
+            render(s);
             if (styled) {
                 style.accept(playersBox);
                 style.accept(chatBox);
             }
         });
+    }
+
+    private static int pingColor(int rttMs) {
+        switch (EdenLobbyState.pingTier(rttMs)) {
+            case 0: return PING_GOOD;
+            case 1: return Look.YELLOW;
+            default: return Look.BAD;
+        }
+    }
+
+    private void renderSubtitle(EdenLobbyState s, boolean isHost) {
+        if (s.state == EdenLobbyState.CONNECTED) {
+            roomSub.setTextColor(Look.QUIET);
+            if (isHost) {
+                String count = s.slots > 0 ? s.members.size() + "/" + s.slots : String.valueOf(s.members.size());
+                roomSub.setText("Hosting \u00b7 " + count);
+            } else if (s.rttMs > 0) {
+                String rttPart = s.rttMs + " ms";
+                String full = "Connected \u00b7 " + rttPart;
+                SpannableString span = new SpannableString(full);
+                span.setSpan(new ForegroundColorSpan(pingColor(s.rttMs)),
+                        full.length() - rttPart.length(), full.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                roomSub.setText(span);
+            } else {
+                roomSub.setText("Connected");
+            }
+        } else if (s.state == EdenLobbyState.CONNECTING) {
+            roomSub.setText("Connecting\u2026");
+            roomSub.setTextColor(Look.YELLOW);
+        } else if (s.state == EdenLobbyState.RECONNECTING) {
+            roomSub.setText(!s.error.isEmpty() ? s.error : "Reconnecting\u2026");
+            roomSub.setTextColor(Look.YELLOW);
+        } else {
+            roomSub.setText(!s.error.isEmpty() ? s.error : "Not in a room. Return to Library to rejoin or switch to Local.");
+            roomSub.setTextColor(Look.BAD);
+        }
     }
 
     private void render(EdenLobbyState s) {
@@ -137,21 +185,12 @@ public final class EdenRoomTab extends LinearLayout implements EdenRoomService.L
         if (s.state == EdenLobbyState.CONNECTED) {
             String count = s.slots > 0 ? s.members.size() + "/" + s.slots : String.valueOf(s.members.size());
             roomTitle.setText(isHost ? title : title + " (" + count + ")");
-            roomSub.setText(isHost ? "Hosting \u00b7 " + count : "Connected");
-            roomSub.setTextColor(Look.QUIET);
-        } else if (s.state == EdenLobbyState.CONNECTING) {
+        } else if (s.state == EdenLobbyState.CONNECTING || s.state == EdenLobbyState.RECONNECTING) {
             roomTitle.setText(title);
-            roomSub.setText("Connecting\u2026");
-            roomSub.setTextColor(Look.YELLOW);
-        } else if (s.state == EdenLobbyState.RECONNECTING) {
-            roomTitle.setText(title);
-            roomSub.setText(!s.error.isEmpty() ? s.error : "Reconnecting\u2026");
-            roomSub.setTextColor(Look.YELLOW);
         } else {
             roomTitle.setText("Disconnected");
-            roomSub.setText(!s.error.isEmpty() ? s.error : "Not in a room. Return to Library to rejoin or switch to Local.");
-            roomSub.setTextColor(Look.BAD);
         }
+        renderSubtitle(s, isHost);
 
         boolean open = s.isSessionOpen();
         actionsRow.setVisibility(open ? VISIBLE : GONE);

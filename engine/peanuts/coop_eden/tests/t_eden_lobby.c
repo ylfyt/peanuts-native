@@ -77,9 +77,13 @@ int main(void) {
     assert(l != NULL);
     eden_lobby_snapshot_t *snap = malloc(sizeof *snap);
     assert(snap != NULL);
+    eden_lobby_snapshot(l, snap);
+    assert(snap->state == EDEN_LOBBY_OFF && snap->rtt_ms == -1);
 
     // 2. Wrong password fails cleanly (EDEN_LOBBY_FAILED, not spinning forever)
     assert(eden_lobby_connect(l, "127.0.0.1", port, "LobbyGuest", "wrongpw", ipc_name) == 0);
+    eden_lobby_snapshot(l, snap);
+    assert(snap->rtt_ms == -1);
     for (uint64_t dl = mnow() + 3000; mnow() < dl;) {
         eden_lobby_snapshot(l, snap);
         if (snap->state == EDEN_LOBBY_FAILED) break;
@@ -87,6 +91,7 @@ int main(void) {
         nanosleep(&ts, NULL);
     }
     assert(snap->state == EDEN_LOBBY_FAILED);
+    assert(snap->rtt_ms == -1);
     assert(strstr(snap->error, "Wrong") != NULL);
 
     // 3. Connect with valid password -> CONNECTED + members + chat + SetGameInfo
@@ -132,6 +137,26 @@ int main(void) {
     }
     assert(found_chat && found_game);
 
+    // Live RTT populates >= 1 after real ACK and does not bump snap.version across steady-ping ticks
+    for (uint64_t dl = mnow() + 2500; mnow() < dl;) {
+        eden_lobby_snapshot(l, snap);
+        if (snap->rtt_ms >= 1) break;
+        struct timespec ts = {0, 20000000};
+        nanosleep(&ts, NULL);
+    }
+    assert(snap->rtt_ms >= 1);
+    uint64_t steady_ver = snap->version;
+    int steady_rtt = snap->rtt_ms;
+    int steady_cb = atomic_load(&g_cb_count);
+    for (uint64_t dl = mnow() + 2200; mnow() < dl;) {
+        struct timespec ts = {0, 20000000};
+        nanosleep(&ts, NULL);
+    }
+    eden_lobby_snapshot(l, snap);
+    assert(snap->version == steady_ver);
+    assert(snap->rtt_ms >= 1);
+    if (snap->rtt_ms == steady_rtt) assert(atomic_load(&g_cb_count) == steady_cb);
+
     // 4. Attach :game IPC client (DM_EDEN_ROOM=ipc:...) and verify LDN Scan discovers host network
     setenv("DM_EDEN_ROOM", ipc_env, 1);
     unsetenv("DM_EDEN_NICK");
@@ -175,7 +200,7 @@ int main(void) {
 
     eden_lobby_disconnect(l);
     eden_lobby_snapshot(l, snap);
-    assert(snap->state == EDEN_LOBBY_OFF);
+    assert(snap->state == EDEN_LOBBY_OFF && snap->rtt_ms == -1);
 
     // 6. ENet UDP ping checks (before shutting down host): live server, no join/chat spam, invalid, unreachable, stale gen, cancel
     eden_lobby_ping_set_gen(1);

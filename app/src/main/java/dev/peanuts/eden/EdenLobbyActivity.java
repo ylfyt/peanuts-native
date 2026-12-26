@@ -372,6 +372,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         refreshHeaderUser();
 
         headerStatusChip = PUi.chip(this, "");
+        headerStatusChip.setSingleLine(true);
         headerStatusChip.setVisibility(View.GONE);
         trailing.addView(headerStatusChip);
 
@@ -1869,6 +1870,14 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         });
     }
 
+    private static int pingColorRes(int rttMs) {
+        switch (EdenLobbyState.pingTier(rttMs)) {
+            case 0: return R.color.pn_leaf;
+            case 1: return R.color.pn_accent;
+            default: return R.color.pn_danger;
+        }
+    }
+
     private void applyPingText(TextView tv, int rttMs) {
         if (rttMs < 0) {
             tv.setText("Ping: unreachable");
@@ -1876,8 +1885,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             return;
         }
         tv.setText("Ping: " + rttMs + " ms");
-        int color = rttMs <= 50 ? R.color.pn_leaf : (rttMs <= 150 ? R.color.pn_accent : R.color.pn_danger);
-        tv.setTextColor(PUi.col(this, color));
+        tv.setTextColor(PUi.col(this, pingColorRes(rttMs)));
     }
 
     private void startDirectPing() {
@@ -1926,8 +1934,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             return;
         }
         btn.setText(rttMs + " ms");
-        int color = rttMs <= 50 ? R.color.pn_leaf : (rttMs <= 150 ? R.color.pn_accent : R.color.pn_danger);
-        btn.setTextColor(PUi.col(this, color));
+        btn.setTextColor(PUi.col(this, pingColorRes(rttMs)));
     }
 
     private void startPublicModalPing(EdenPublicRoom r) {
@@ -2231,26 +2238,40 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         if (shareBtn != null) shareBtn.setVisibility(isHost ? View.VISIBLE : View.GONE);
         disconnectBtn.setContentDescription(isHost ? "Close room" : "Disconnect");
 
-        String roomTitle = !s.roomName.isEmpty() ? s.roomName : (!s.address.isEmpty() ? s.address : "Eden Room");
-        setHeaderTitle(roomTitle);
         headerStatusChip.setVisibility(View.VISIBLE);
         if (s.state == EdenLobbyState.CONNECTED) {
             String countText = s.slots > 0 ? s.members.size() + "/" + s.slots : String.valueOf(s.members.size());
-            headerStatusChip.setText(isHost ? "Host \u00b7 " + countText : countText + " online");
-            headerStatusChip.setTextColor(PUi.col(this, R.color.pn_leaf));
+            if (isHost) {
+                headerStatusChip.setText("Host \u00b7 " + countText);
+                headerStatusChip.setTextColor(PUi.col(this, R.color.pn_leaf));
+            } else if (s.rttMs > 0) {
+                String rttPart = s.rttMs + " ms";
+                SpannableStringBuilder sb = new SpannableStringBuilder(countText).append(" \u00b7 ");
+                int start = sb.length();
+                sb.append(rttPart);
+                sb.setSpan(new ForegroundColorSpan(PUi.col(this, R.color.pn_leaf)), 0, start, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new ForegroundColorSpan(PUi.col(this, pingColorRes(s.rttMs))), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                headerStatusChip.setText(sb);
+            } else {
+                headerStatusChip.setText(countText + " online");
+                headerStatusChip.setTextColor(PUi.col(this, R.color.pn_leaf));
+            }
         } else {
             headerStatusChip.setText("Reconnecting…");
             headerStatusChip.setTextColor(PUi.col(this, R.color.pn_accent));
         }
 
+        if (s.version == lastRenderedVersion && s.state == lastState) return;
+        lastRenderedVersion = s.version;
+        lastState = s.state;
+
+        String roomTitle = !s.roomName.isEmpty() ? s.roomName : (!s.address.isEmpty() ? s.address : "Eden Room");
+        setHeaderTitle(roomTitle);
+
         boolean joined = s.state == EdenLobbyState.CONNECTED;
         chatIn.setEnabled(joined);
         sendBtn.setEnabled(joined);
         chatIn.setHint(joined ? "Message the room…" : "Waiting for connection…");
-
-        if (s.version == lastRenderedVersion && s.state == lastState) return;
-        lastRenderedVersion = s.version;
-        lastState = s.state;
 
         renderMembers(s);
         renderChat(s);

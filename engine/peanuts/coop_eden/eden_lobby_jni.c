@@ -129,16 +129,18 @@ JNIEXPORT jint JNICALL Java_dev_peanuts_eden_EdenLobbyNative_ping(
     return r;
 }
 
+static const char FALLBACK_SNAP[] = "H\t0\t0\t\t\t0\t\t\t\t-1\n";
+
 JNIEXPORT jstring JNICALL Java_dev_peanuts_eden_EdenLobbyNative_snapshot(JNIEnv *env, jclass cls) {
     (void)cls;
-    if (!g_lobby) return (*env)->NewStringUTF(env, "H\t0\t0\t\t\t0\t\t\n");
+    if (!g_lobby) return (*env)->NewStringUTF(env, FALLBACK_SNAP);
     eden_lobby_snapshot_t *s = malloc(sizeof *s);
-    if (!s) return (*env)->NewStringUTF(env, "H\t0\t0\t\t\t0\t\t\n");
+    if (!s) return (*env)->NewStringUTF(env, FALLBACK_SNAP);
     eden_lobby_snapshot(g_lobby, s);
 
     size_t cap = 4096 + (size_t)s->nmembers * 360 + (size_t)s->nchat * 600;
     char *out = malloc(cap);
-    if (!out) { free(s); return (*env)->NewStringUTF(env, "H\t0\t0\t\t\t0\t\t\n"); }
+    if (!out) { free(s); return (*env)->NewStringUTF(env, FALLBACK_SNAP); }
 
     char rname[128], err[192], host[256], nick[24];
     clean_utf8(rname, sizeof rname, s->room_name);
@@ -146,10 +148,10 @@ JNIEXPORT jstring JNICALL Java_dev_peanuts_eden_EdenLobbyNative_snapshot(JNIEnv 
     clean_utf8(host, sizeof host, s->host_addr);
     clean_utf8(nick, sizeof nick, s->nick);
 
-    int pos = snprintf(out, cap, "H\t%d\t%u\t%s\t%s\t%llu\t%s:%u\t%s\t%u.%u.%u.%u\n",
+    int pos = snprintf(out, cap, "H\t%d\t%u\t%s\t%s\t%llu\t%s:%u\t%s\t%u.%u.%u.%u\t%d\n",
                        s->state, (unsigned)s->slots, rname, err, (unsigned long long)s->version,
                        host, (unsigned)s->port, nick,
-                       s->fake_ip[0], s->fake_ip[1], s->fake_ip[2], s->fake_ip[3]);
+                       s->fake_ip[0], s->fake_ip[1], s->fake_ip[2], s->fake_ip[3], s->rtt_ms);
 
     for (int i = 0; i < s->nmembers && pos > 0 && (size_t)pos + 340 < cap; i++) {
         char mn[24], mg[128], mv[32];
@@ -175,7 +177,7 @@ JNIEXPORT jstring JNICALL Java_dev_peanuts_eden_EdenLobbyNative_snapshot(JNIEnv 
     size_t bytes = pos > 0 ? (size_t)pos : 0;
     size_t ucap = bytes + 1;
     jchar *u = malloc(ucap * sizeof *u);
-    if (!u) { free(out); free(s); return (*env)->NewStringUTF(env, "H\t0\t0\t\t\t0\t\t\n"); }
+    if (!u) { free(out); free(s); return (*env)->NewStringUTF(env, FALLBACK_SNAP); }
     size_t ulen = pn_local_utf16(out, u, ucap);
     jstring js = (*env)->NewString(env, u, (jsize)ulen);
     free(u);

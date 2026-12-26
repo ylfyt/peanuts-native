@@ -20,16 +20,17 @@ GameActivity (:game process)
 ```
 
 - **Persistent session:** `EdenRoomService` holds the single ENet room connection across game launch and exit. Exiting a game detaches the `:game` bridge without dropping the room; closing the app tears down the service.
+- **Room codes & invite links (`EdenRoomCode`):** Case-insensitive Crockford Base32 (`O -> 0`, `I/L -> 1`, no symbols; leading `I`/`L`/`O` rejected so words never decode as IPs): **7 chars** (`XXXX-XXX`) encode any usable IPv4 on default port `24872`, and **10 chars** (`XXXXX-XXXXX`) encode IPv4 + custom port `1..65535`. Invite links use `peanuts-eden://join/<CODE>` for IPv4 or `peanuts-eden://join?h=<host>&p=<port>` for dotted domains (never include passwords).
 
 ## Screens
 
 | Screen | Entry / Host | What it shows |
 |---|---|---|
 | **Library button** | `MainActivity` (`EdenRoom.headerButton`) | Opens `EdenLobbyActivity` and shows a live status badge (`2/8`, `…`, `!`) while connected |
-| **Hub** | `EdenLobbyActivity` | Responsive dashboard (max `760 dp` on tablets) with header shared Username pill (`Edit Username` sheet), **Browse Public** and **Direct Connect** action tiles (Direct Connect opens a `Sheet` with Host/Port/Password/Ping + inline loading/error), and `Recent rooms` (`files/eden/recents.txt`, cap 10, `isPublic` chip, 1-tap rejoin, Edit, Remove) |
-| **Public rooms** | `EdenLobbyActivity` | On-demand full-height list from an editable `https://` lobby URL (default `https://api.ynet-fun.xyz/lobby`), search + `Open` / `Not full` filters, session cache, and unified confirm modal (Username, conditional Password, auto-ping + `Re-ping`, inline Connect loading) |
-| **Lobby** | `EdenLobbyActivity` | Room name, player count chip, 1-tap `ic_close` Disconnect, live Players list (`Game (X.Y.Z)`), and live Chat (`[HH:mm]`) with Send bar; Back returns to Library while staying connected |
-| **In-game** | `GameActivity` | Built-in Overlay `"Room"` item (`IconSpan.ROOM`) and SidePanel `Players` tab with `[ Local | Room ]` sub-tab (`EdenRoomTab`: Players, Chat, Send, Disconnect) |
+| **Hub** | `EdenLobbyActivity` | Responsive dashboard (max `760 dp` on tablets) with header shared Username pill (`Edit Username` sheet), **Browse Public**, **Direct Connect** (OTP-style 7/10-char Crockford Base32 room code or Host & Port mode with saved mode toggle, strict 1-tap `Paste`, `peanuts-eden://join` deep links via `${applicationId}.EdenJoin`, Ping, inline loading/error), **Host a Room** (private Wi-Fi/VPN host with optional port defaulting to `24872`, max players, optional password), and `Recent rooms` (`files/eden/recents.txt`, cap 10, `isPublic` chip, 1-tap rejoin, Edit, Remove) |
+| **Public rooms** | `EdenLobbyActivity` | On-demand full-height list from an editable `https://` lobby URL (default `https://api.ynet-fun.xyz/lobby`), search with fixed-width room counter badge, Refresh icon button, `Open` (default on) / `Not full` / `My games` filters (unions Home's scanned library + `Game.load` persisted titles and includes `"Any game"` rooms), 4-mode `Sort` sheet (`Most players`, `Least players`, `A-Z`, `Z-A`, persisted in prefs), session cache, and confirm modal (2-line collapsible `Playing now` game list, Username, conditional Password, bottom-left `Ping` button, inline Connect loading) |
+| **Lobby** | `EdenLobbyActivity` | Room name, compact status chip (`2/8 · 42 ms` live guest ping or `2/8 online` before first sample; `Host · 1/8` while hosting), top-right **Share** sheet while hosting (Room code, `IP:Port`, Android Share without password), 1-tap `ic_close` Disconnect, live Players list (`Game (X.Y.Z)`, plus Kick/Ban/Unban moderation for hosts), and live Chat (`[HH:mm]`) with Send bar; Back returns to Library while staying connected |
+| **In-game** | `GameActivity` | Built-in Overlay `"Room"` item (`IconSpan.ROOM`, live guest ping `3/8 · 42ms` hidden for host) and SidePanel `Players` tab with `[ Local | Room ]` sub-tab (`EdenRoomTab`: `Connected · 42 ms` live guest ping, Players, Chat, Send, Disconnect) |
 
 ## Code map
 
@@ -39,8 +40,8 @@ GameActivity (:game process)
 | Persistent lobby, host server & JNI (`libnxeden.so`) | `engine/peanuts/coop_eden/{eden_host.h,eden_host.c,eden_lobby.h,eden_lobby.c,eden_lobby_jni.c}` |
 | Host dispatch (side-by-side with Local) | `engine/host/hle_coop.{h,c}`, `engine/host/hle_net.c`, `engine/host/hle_offline.c`, `engine/peanuts/peanuts_local.c` |
 | Vendored ENet | `third_party/enet/` (listed in `third_party/README.md` and `app/NOTICE.md`) |
-| Android launcher, service & UI | `app/src/main/java/dev/peanuts/eden/*` (`EdenRoom`, `EdenRoomConfig`, `EdenHostConfig`, `EdenRoomService`, `EdenLobbyActivity`, `EdenLobbyState`, `EdenLobbyNative`, `EdenInGameOverlay`, `EdenRoomTab`, `EdenPublicRoom`, `EdenPublicLobbyFetch`, `EdenRecentRooms`) |
-| Launcher / overlay / menu hooks | `dev.peanuts.play.PlayMode`, `MainActivity`, `GameActivity`, `ModsPanel`, `BottomPanel`, `GamePage`, `Hud`, `HudSettings`, `IconSpan`, `Overlay`, `nxlaunch.c` |
+| Android launcher, service & UI | `app/src/main/java/dev/peanuts/eden/*` (`EdenRoom`, `EdenRoomConfig`, `EdenRoomCode`, `EdenHostConfig`, `EdenRoomService`, `EdenLobbyActivity`, `EdenLobbyState`, `EdenLobbyNative`, `EdenInGameOverlay`, `EdenRoomTab`, `EdenPublicRoom`, `EdenPublicLobbyFetch`, `EdenRecentRooms`) |
+| Launcher / overlay / menu hooks | `dev.peanuts.play.PlayMode`, `dev.peanuts.ui.Library` (`handToRooms`), `dev.peanuts.ctl.Json` (uint64 `BigInteger`), `MainActivity`, `GameActivity`, `ModsPanel`, `BottomPanel`, `GamePage`, `Hud`, `HudSettings`, `IconSpan`, `Overlay`, `nxlaunch.c` |
 | Tests | `tests/test_eden.py`, `app/src/jvmtest/java/dev/peanuts/eden/*`, `engine/host/tests/t_eden_dispatch.c`, `engine/peanuts/coop_eden/tests/{t_eden_host.c,t_coop_eden.c,t_eden_lobby.c}` |
 
 ## Contracts
@@ -50,6 +51,7 @@ GameActivity (:game process)
 3. **Privacy & security:**
    - `app/src/main/cpp/nxlaunch.c` redacts `DM_EDEN_PASS` from run logs as `(hidden)`.
    - `app/src/main/res/xml/data_extraction_rules.xml` excludes `<exclude domain="file" path="eden" />` from both `<cloud-backup>` and `<device-transfer>`.
+   - `EdenLobbyActivity` stays `exported="false"` (`launchMode="singleTask"`); only `${applicationId}.EdenJoin` is exported for `peanuts-eden://join` invite links, which never include passwords.
    - The `AF_UNIX` bridge verifies peer UID via `SO_PEERCRED`.
    - Eden's UDP protocol is unencrypted; users are warned not to reuse passwords.
 4. **Public lobby & ping safety:**
@@ -60,9 +62,9 @@ GameActivity (:game process)
 
 ## Verification
 
-- **Python + JVM + wiring:** `python3 -m unittest tests/test_eden.py packer/tests/test_android_hud.py packer/tests/test_docs.py tests/test_local_players.py tests/test_local_room_state.py tests/test_dialogs.py tests/test_ingame_menus.py`
-- **Native C tests (ASan/UBSan):** `engine/host/tests/t_eden_dispatch.c`, `engine/peanuts/coop_eden/tests/t_coop_eden.c`, and `engine/peanuts/coop_eden/tests/t_eden_lobby.c` (compiled against vendored `third_party/zstd/zstddeclib.c` and `third_party/enet/*.c`).
-- **Side-by-side test APK:** `./gradlew apk -PnxApp=peanuts -PnxGenericHost=true -PnxAppId=eden -PnxLabel="Peanuts Eden" -PnxVersion=0.2.3-eden.1 -PnxPackEngine=fake` (drop `-PnxPackEngine=fake` for a real-engine release build)
+- **Python + JVM + wiring + host C test:** `python3 -m unittest tests/test_eden.py packer/tests/test_android_hud.py packer/tests/test_docs.py packer/tests/test_android_api31.py tests/test_local_players.py tests/test_local_room_state.py tests/test_dialogs.py tests/test_ingame_menus.py`
+- **Remaining native C tests (ASan/UBSan):** `engine/host/tests/t_eden_dispatch.c`, `engine/peanuts/coop_eden/tests/t_coop_eden.c`, and `engine/peanuts/coop_eden/tests/t_eden_lobby.c` (compiled against vendored `third_party/zstd/zstddeclib.c` and `third_party/enet/*.c`).
+- **Side-by-side test APK:** `make dev` (fake engine, `dev.nxnative.android.edendev`) or `make release STAGE=<dir>` (real engine, `dev.nxnative.android.eden`)
 
 ## Known limitations
 
@@ -82,7 +84,5 @@ GameActivity (:game process)
 
 ## TODO
 
-- [x] **Eden Room Hub & `Sheet` Modals:** Replace the form-first Connect screen with a responsive phone/tablet dashboard (Browse Public, Direct Connect `Sheet`, shared Username pill, Recent rooms front and center, ready for Host Room). See [hub-plan.md](hub-plan.md).
-- [x] **Host Eden Room on Android:** Private Wi-Fi/VPN host server in `EdenRoomService` (`eden_host.{h,c}`), loopback self-join, foreground hosting notification with Recents swipe-away shutdown, and kick/ban controls. See [host-plan.md](host-plan.md).
-- [ ] **QoL, Reliability & Native Tests:** Easier room sharing (7/10-char room codes, invite links, strict Paste, Share sheet: **done**; LAN mDNS pending), live in-room ping, in-game 1-tap `Reconnect`, Public rooms `"My games"` filter & sort (**done**), pinned/favorite rooms, and remaining native C tests wired into `tests/test_eden.py`. See [qol-plan.md](qol-plan.md).
-- [ ] **GitHub Actions APK Release:** Launcher icon (`ic_peanut_happy.xml`, `ic_peanut_happy_mono.xml`) is done; add `.github/workflows/build-eden.yml` on `peanuts-eden` (`workflow_dispatch` + `v*-eden.*` tags) to build the real-engine signed APK (`packer/android/build.sh` stage cached on `ubuntu-24.04` with `zsh`, .NET 10 SDK, NDK, Rust, and `fontTools`; signing via `NX_SIGN_STORE` / `NX_SIGN_ALIAS` / `NX_SIGN_PASS` secrets; `-PnxApp=peanuts -PnxRelease=true -PnxAppId=eden -PnxLabel="Peanuts Eden"`; `check-min-api.py`, `test_android_api31.py`, `check-apk-holes.py`).
+- [ ] **QoL, Reliability & Native Tests:** In-game 1-tap `Reconnect`, pinned/favorite rooms, remaining native C tests in `tests/test_eden.py`, and optional LAN mDNS discovery (`_peanuts-eden._udp`). See [qol-plan.md](qol-plan.md).
+- [ ] **GitHub Actions APK Release:** Add `.github/workflows/build-eden.yml` on `peanuts-eden` (`workflow_dispatch` + `v*-eden.*` tags) to build the real-engine signed APK (`packer/android/build.sh` stage cached on `ubuntu-24.04` with `zsh`, .NET 10 SDK, NDK, Rust, and `fontTools`; signing via `NX_SIGN_STORE` / `NX_SIGN_ALIAS` / `NX_SIGN_PASS` secrets; `-PnxApp=peanuts -PnxRelease=true -PnxAppId=eden -PnxLabel="Peanuts Eden"`; `check-min-api.py`, `test_android_api31.py`, `check-apk-holes.py`).

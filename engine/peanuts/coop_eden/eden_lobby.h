@@ -44,6 +44,7 @@ typedef struct {
     char nick[24];
     uint8_t fake_ip[4];
     uint32_t slots;
+    int rtt_ms; // -1 when unavailable
     int nmembers;
     eden_lobby_member members[CE_ROOM_MAX];
     int nchat;
