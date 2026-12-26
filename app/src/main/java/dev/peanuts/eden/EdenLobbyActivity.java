@@ -11,10 +11,12 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
+import android.text.InputFilter;
 import android.text.InputType;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
@@ -63,6 +65,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     private static final AtomicLong PING_GEN = new AtomicLong();
     private static final int PING_TIMEOUT_MS = 2500;
     private static final int REQ_NOTIFY = 4202;
+    private static final String PREF_DIRECT_IP_MODE = "eden_direct_ip_mode";
 
     private final ExecutorService httpExec = Executors.newSingleThreadExecutor();
     private final ExecutorService pingExec = Executors.newFixedThreadPool(2);
@@ -92,13 +95,14 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     private LinearLayout recentCard;
     private LinearLayout recentList;
 
-    // Direct Connect modal (with inline Paste, Preview, Ping, Connect loading, and error)
+    // Direct Connect modal (Room code OTP mode vs IP/Domain mode, Paste, Preview, Ping, Connect)
     private AlertDialog directConnectDialog;
-    private EditText directHostIn, directPortIn, directPassIn;
-    private TextView directPreviewText, directErrorBox, directLoadingText, directPingText;
+    private EditText directCodeIn, directHostIn, directPortIn, directPassIn;
+    private View directHostPortRow;
+    private TextView directModeHeading, directPreviewText, directErrorBox, directLoadingText, directPingText;
     private View directLoadingRow;
-    private Button directConnectBtn, directPingBtn;
-    private boolean directConnecting, directPinging;
+    private Button directPasteBtn, directModeBtn, directConnectBtn, directPingBtn;
+    private boolean directIpMode, directConnecting, directPinging;
     private boolean directPortEditedByUser, directSuppressPortWatch;
 
     // Host Room modal (with inline starting state and bind error)
@@ -872,6 +876,24 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         openDirectConnectSheet(prefill, null);
     }
 
+    private boolean readDirectIpModePref() {
+        return getSharedPreferences("peanuts", MODE_PRIVATE).getBoolean(PREF_DIRECT_IP_MODE, false);
+    }
+
+    private void saveDirectIpModePref(boolean ipMode) {
+        getSharedPreferences("peanuts", MODE_PRIVATE).edit().putBoolean(PREF_DIRECT_IP_MODE, ipMode).apply();
+    }
+
+    private Button makeSmallTonalBtn(String label, View.OnClickListener click) {
+        Button b = PUi.button(this, label, PUi.Kind.TONAL, click);
+        b.setTextSize(12);
+        b.setMinHeight(PUi.dp(this, 30));
+        b.setMinimumHeight(PUi.dp(this, 30));
+        int hp = PUi.dp(this, 10);
+        b.setPadding(hp, 0, hp, 0);
+        return b;
+    }
+
     private void openDirectConnectSheet(EdenRecentRooms.Entry prefill, EdenRoomCode.Endpoint joinLink) {
         if (isFinishing() || isDestroyed()) return;
         dismissDirectConnectDialog();
@@ -879,10 +901,35 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         applyDisconnectedModeUi(EdenRoomService.current());
 
         EdenRoomConfig saved = EdenRoom.read(this);
-        String initHost = joinLink != null ? joinLink.host : (prefill != null ? prefill.host : saved.host);
-        int initPort = joinLink != null ? joinLink.port : (prefill != null ? prefill.port : saved.port);
-        // Never leak a previous room's saved password onto a deep-linked server.
-        String initPass = joinLink != null ? "" : (prefill != null ? prefill.password : saved.password);
+        boolean startIpMode;
+        String initCode = "";
+        String initHost = saved.host;
+        int initPort = saved.port;
+        String initPass = saved.password;
+        if (joinLink != null) {
+            // Never leak a previous room's saved password onto a deep-linked server.
+            initPass = "";
+            initHost = joinLink.host;
+            initPort = joinLink.port;
+            if (joinLink.fromCode) {
+                startIpMode = false;
+                String rawCode = EdenRoomCode.encode(joinLink.host, joinLink.port);
+                initCode = rawCode != null ? EdenRoomCode.format(rawCode) : "";
+            } else {
+                startIpMode = true;
+            }
+        } else if (prefill != null) {
+            startIpMode = true;
+            initHost = prefill.host;
+            initPort = prefill.port;
+            initPass = prefill.password;
+        } else {
+            startIpMode = readDirectIpModePref();
+            String savedCode = EdenRoomCode.encode(saved.host, saved.port);
+            if (savedCode != null) initCode = EdenRoomCode.format(savedCode);
+            if (!startIpMode && initCode.isEmpty()) initPass = "";
+        }
+        directIpMode = startIpMode;
         directPortEditedByUser = false;
         directSuppressPortWatch = false;
 
@@ -891,21 +938,49 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         body.add(PUi.small(this, "Joining as " + usernameLabel()), 0);
 
         LinearLayout labelRow = PUi.row(this);
-        labelRow.addView(Sheet.heading(this, "Host, IP, or room code"), PUi.weight());
-        Button pasteBtn = PUi.button(this, "Paste", PUi.Kind.TONAL, v -> onDirectPasteClicked());
-        pasteBtn.setTextSize(12);
-        pasteBtn.setMinHeight(PUi.dp(this, 30));
-        pasteBtn.setMinimumHeight(PUi.dp(this, 30));
-        int php = PUi.dp(this, 10);
-        pasteBtn.setPadding(php, 0, php, 0);
-        labelRow.addView(pasteBtn, PUi.wrap());
+        directModeHeading = Sheet.heading(this, startIpMode ? "Host & Port" : "Room code");
+        labelRow.addView(directModeHeading, PUi.weight());
+        directPasteBtn = makeSmallTonalBtn("Paste", v -> onDirectPasteClicked());
+        labelRow.addView(directPasteBtn, PUi.wrap());
+        directModeBtn = makeSmallTonalBtn(startIpMode ? "Use code" : "Use IP", v -> {
+            boolean nextIpMode = !directIpMode;
+            if (!nextIpMode && directCodeIn != null && directCodeIn.getText().toString().trim().isEmpty() && directPassIn != null) {
+                directPassIn.setText("");
+            }
+            applyDirectMode(nextIpMode, true);
+            cancelDirectPing(true);
+        });
+        LinearLayout.LayoutParams mblp = PUi.wrap();
+        mblp.leftMargin = PUi.dp(this, 6);
+        labelRow.addView(directModeBtn, mblp);
         body.add(labelRow, Sheet.LABEL);
 
+        // OTP-style Room code input
+        directCodeIn = makeField("XXXX-XXX",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        directCodeIn.setTextSize(24);
+        directCodeIn.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        directCodeIn.setGravity(Gravity.CENTER);
+        directCodeIn.setLetterSpacing(0.2f);
+        directCodeIn.setFilters(new InputFilter[]{new InputFilter.AllCaps()});
+        int chp = PUi.dp(this, 12), cvp = PUi.dp(this, 10);
+        directCodeIn.setPadding(chp, cvp, chp, cvp);
+        directCodeIn.setText(initCode);
+        directCodeIn.setSelection(directCodeIn.getText().length());
+        body.add(directCodeIn, 6);
+
+        directPreviewText = PUi.small(this, "");
+        directPreviewText.setGravity(Gravity.CENTER_HORIZONTAL);
+        directPreviewText.setTextColor(PUi.col(this, R.color.pn_leaf));
+        directPreviewText.setVisibility(View.GONE);
+        body.add(directPreviewText, 4);
+
+        // IP / Domain + Port row
         LinearLayout hostPortRow = new LinearLayout(this);
         hostPortRow.setOrientation(LinearLayout.HORIZONTAL);
         hostPortRow.setGravity(Gravity.TOP);
 
-        directHostIn = makeField("IP, domain, or code",
+        directHostIn = makeField("IP or domain",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_VARIATION_URI);
         directHostIn.setText(initHost);
         directHostIn.setSelection(directHostIn.getText().length());
@@ -916,19 +991,22 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         directPortIn = makeField(String.valueOf(EdenRoomConfig.DEFAULT_PORT), InputType.TYPE_CLASS_NUMBER);
         directPortIn.setText(String.valueOf(initPort));
         hostPortRow.addView(directPortIn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        body.add(hostPortRow, 4);
+        directHostPortRow = hostPortRow;
+        body.add(hostPortRow, 6);
 
-        directPreviewText = PUi.small(this, "");
-        directPreviewText.setTextColor(PUi.col(this, R.color.pn_leaf));
-        directPreviewText.setVisibility(View.GONE);
-        body.add(directPreviewText, 4);
-
-        directHostIn.addTextChangedListener(new TextWatcher() {
+        directCodeIn.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
             @Override public void afterTextChanged(Editable s) {
                 cancelDirectPing(true);
                 updateDirectPreview();
+            }
+        });
+        directHostIn.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) {
+                cancelDirectPing(true);
             }
         });
         directPortIn.addTextChangedListener(new TextWatcher() {
@@ -937,7 +1015,6 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             @Override public void afterTextChanged(Editable s) {
                 if (!directSuppressPortWatch) directPortEditedByUser = true;
                 cancelDirectPing(true);
-                updateDirectPreview();
             }
         });
 
@@ -973,21 +1050,10 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
 
         Runnable submit = () -> {
             if (directConnecting) return;
-            String h = directHostIn.getText().toString();
-            String pRaw = directPortIn.getText().toString();
             String pw = directPassIn.getText().toString();
+            EdenRoomCode.Endpoint ep = resolveActiveDirectEndpoint(true);
+            if (ep == null) return;
 
-            EdenRoomCode.Resolved resolved = EdenRoomCode.resolveDirectConnect(h, pRaw, directPortEditedByUser);
-            if (!resolved.isOk()) {
-                if (resolved.portError) {
-                    directPortIn.setError(resolved.error);
-                    directPortIn.requestFocus();
-                } else {
-                    directHostIn.setError(resolved.error);
-                    directHostIn.requestFocus();
-                }
-                return;
-            }
             String uErr = EdenRoomConfig.usernameError(savedUsername);
             if (uErr != null) {
                 if (directErrorBox != null) {
@@ -1000,7 +1066,8 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             if (pwErr != null) { directPassIn.setError(pwErr); directPassIn.requestFocus(); return; }
 
             cancelDirectPing(false);
-            EdenRoomConfig form = new EdenRoomConfig(resolved.endpoint.host, resolved.endpoint.port, savedUsername, pw);
+            saveDirectIpModePref(directIpMode);
+            EdenRoomConfig form = new EdenRoomConfig(ep.host, ep.port, savedUsername, pw);
             EdenRoom.save(this, form);
             refreshDirectTileSubtitle();
             returnToPublicOnLeave = false;
@@ -1024,8 +1091,9 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             return true;
         });
 
+        boolean emptyInitial = startIpMode ? initHost.isEmpty() : initCode.isEmpty();
         Window w = d.getWindow();
-        if (initHost.isEmpty()) {
+        if (emptyInitial) {
             if (w != null) w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED);
         } else {
             body.setFocusableInTouchMode(true);
@@ -1037,8 +1105,8 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             if (directConnectBtn != null) directConnectBtn.setOnClickListener(v -> submit.run());
             Button neg = d.getButton(AlertDialog.BUTTON_NEGATIVE);
             if (neg != null) neg.setOnClickListener(v -> cancelAction.run());
-            if (initHost.isEmpty()) {
-                directHostIn.requestFocus();
+            if (emptyInitial) {
+                (directIpMode ? directHostIn : directCodeIn).requestFocus();
             } else {
                 body.requestFocus();
             }
@@ -1046,8 +1114,49 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
 
         directConnectDialog = d;
         directConnecting = false;
-        updateDirectPreview();
+        applyDirectMode(startIpMode, false);
         d.show();
+    }
+
+    private void applyDirectMode(boolean ipMode, boolean persist) {
+        directIpMode = ipMode;
+        if (persist) saveDirectIpModePref(ipMode);
+        if (directModeHeading != null) directModeHeading.setText(ipMode ? "Host & Port" : "Room code");
+        if (directModeBtn != null) directModeBtn.setText(ipMode ? "Use code" : "Use IP");
+        if (directCodeIn != null) directCodeIn.setVisibility(ipMode ? View.GONE : View.VISIBLE);
+        if (directHostPortRow != null) directHostPortRow.setVisibility(ipMode ? View.VISIBLE : View.GONE);
+        updateDirectPreview();
+    }
+
+    private EdenRoomCode.Endpoint resolveActiveDirectEndpoint(boolean showError) {
+        if (!directIpMode) {
+            String raw = directCodeIn != null ? directCodeIn.getText().toString().trim() : "";
+            EdenRoomCode.Endpoint ep = EdenRoomCode.decode(raw);
+            if (ep == null) {
+                if (showError && directCodeIn != null) {
+                    directCodeIn.setError(raw.isEmpty() ? "Enter a 7 or 10-character room code." : "Enter a valid 7 or 10-character room code.");
+                    directCodeIn.requestFocus();
+                }
+                return null;
+            }
+            return ep;
+        }
+        String h = directHostIn != null ? directHostIn.getText().toString() : "";
+        String pRaw = directPortIn != null ? directPortIn.getText().toString() : "";
+        EdenRoomCode.Resolved r = EdenRoomCode.resolveDirectConnect(h, pRaw, directPortEditedByUser);
+        if (!r.isOk()) {
+            if (showError) {
+                if (r.portError && directPortIn != null) {
+                    directPortIn.setError(r.error);
+                    directPortIn.requestFocus();
+                } else if (directHostIn != null) {
+                    directHostIn.setError(r.error);
+                    directHostIn.requestFocus();
+                }
+            }
+            return null;
+        }
+        return r.endpoint;
     }
 
     private void onDirectPasteClicked() {
@@ -1060,38 +1169,50 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             Toasts.makeText(this, "No room code, IP, or invite link in clipboard.", Toast.LENGTH_SHORT).show();
             return;
         }
-        String prevHostRaw = directHostIn != null ? directHostIn.getText().toString() : "";
-        String prevPortRaw = directPortIn != null ? directPortIn.getText().toString() : "";
-        EdenRoomCode.Resolved prev = EdenRoomCode.resolveDirectConnect(prevHostRaw, prevPortRaw, directPortEditedByUser);
-        boolean changed = !prev.isOk() || !ep.host.equals(prev.endpoint.host) || ep.port != prev.endpoint.port;
+        EdenRoomCode.Endpoint prev = resolveActiveDirectEndpoint(false);
+        boolean changed = prev == null || !ep.host.equals(prev.host) || ep.port != prev.port;
         if (changed && directPassIn != null) directPassIn.setText("");
 
-        String hostDisplay = ep.fromCode ? EdenRoomCode.format(EdenRoomCode.encode(ep.host, ep.port)) : ep.host;
-        directSuppressPortWatch = true;
-        try {
-            if (directHostIn != null) {
-                directHostIn.setError(null);
-                directHostIn.setText(hostDisplay);
-                directHostIn.setSelection(directHostIn.getText().length());
+        if (ep.fromCode) {
+            String rawCode = EdenRoomCode.encode(ep.host, ep.port);
+            String fmt = rawCode != null ? EdenRoomCode.format(rawCode) : "";
+            applyDirectMode(false, false);
+            if (directCodeIn != null) {
+                directCodeIn.setError(null);
+                directCodeIn.setText(fmt);
+                directCodeIn.setSelection(directCodeIn.getText().length());
             }
-            if (directPortIn != null) {
-                directPortIn.setError(null);
-                directPortIn.setText(String.valueOf(ep.port));
+        } else {
+            applyDirectMode(true, false);
+            directSuppressPortWatch = true;
+            try {
+                if (directHostIn != null) {
+                    directHostIn.setError(null);
+                    directHostIn.setText(ep.host);
+                    directHostIn.setSelection(directHostIn.getText().length());
+                }
+                if (directPortIn != null) {
+                    directPortIn.setError(null);
+                    directPortIn.setText(String.valueOf(ep.port));
+                }
+                directPortEditedByUser = false;
+            } finally {
+                directSuppressPortWatch = false;
             }
-            directPortEditedByUser = false;
-        } finally {
-            directSuppressPortWatch = false;
         }
         cancelDirectPing(true);
         updateDirectPreview();
     }
 
     private void updateDirectPreview() {
-        if (directPreviewText == null || directHostIn == null || directPortIn == null) return;
-        String rawH = directHostIn.getText().toString().trim();
-        EdenRoomCode.Resolved r = EdenRoomCode.resolveDirectConnect(rawH, directPortIn.getText().toString(), directPortEditedByUser);
-        if (r.isOk() && r.endpoint.fromCode) {
-            directPreviewText.setText("\u2192 " + r.endpoint.host + ":" + r.endpoint.port);
+        if (directPreviewText == null) return;
+        if (directIpMode || directCodeIn == null) {
+            directPreviewText.setVisibility(View.GONE);
+            return;
+        }
+        EdenRoomCode.Endpoint ep = EdenRoomCode.decode(directCodeIn.getText().toString().trim());
+        if (ep != null) {
+            directPreviewText.setText("\u2192 " + ep.host + ":" + ep.port);
             directPreviewText.setVisibility(View.VISIBLE);
         } else {
             directPreviewText.setVisibility(View.GONE);
@@ -1101,9 +1222,12 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     private void setDirectModalBusy(boolean busy, String statusMsg) {
         directConnecting = busy;
         if (directConnectDialog != null) directConnectDialog.setCanceledOnTouchOutside(!busy);
+        if (directCodeIn != null) directCodeIn.setEnabled(!busy);
         if (directHostIn != null) directHostIn.setEnabled(!busy);
         if (directPortIn != null) directPortIn.setEnabled(!busy);
         if (directPassIn != null) directPassIn.setEnabled(!busy);
+        if (directPasteBtn != null) directPasteBtn.setEnabled(!busy);
+        if (directModeBtn != null) directModeBtn.setEnabled(!busy);
         if (directPingBtn != null) directPingBtn.setEnabled(!busy && !directPinging);
         if (directConnectBtn != null) {
             directConnectBtn.setEnabled(!busy);
@@ -1127,13 +1251,18 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             if (directConnectDialog.isShowing()) directConnectDialog.dismiss();
             directConnectDialog = null;
         }
+        directCodeIn = null;
         directHostIn = null;
         directPortIn = null;
         directPassIn = null;
+        directHostPortRow = null;
+        directModeHeading = null;
         directPreviewText = null;
         directErrorBox = null;
         directLoadingText = null;
         directLoadingRow = null;
+        directPasteBtn = null;
+        directModeBtn = null;
         directPingText = null;
         directPingBtn = null;
         directConnectBtn = null;
@@ -1535,21 +1664,10 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
 
     private void startDirectPing() {
         if (directConnectDialog == null || !directConnectDialog.isShowing() || directConnecting) return;
-        String h = directHostIn.getText().toString();
-        String pRaw = directPortIn.getText().toString();
-        EdenRoomCode.Resolved resolved = EdenRoomCode.resolveDirectConnect(h, pRaw, directPortEditedByUser);
-        if (!resolved.isOk()) {
-            if (resolved.portError) {
-                directPortIn.setError(resolved.error);
-                directPortIn.requestFocus();
-            } else {
-                directHostIn.setError(resolved.error);
-                directHostIn.requestFocus();
-            }
-            return;
-        }
-        int port = resolved.endpoint.port;
-        String host = resolved.endpoint.host;
+        EdenRoomCode.Endpoint ep = resolveActiveDirectEndpoint(true);
+        if (ep == null) return;
+        int port = ep.port;
+        String host = ep.host;
         directPinging = true;
         if (directPingBtn != null) directPingBtn.setEnabled(false);
         if (directPingText != null) {
