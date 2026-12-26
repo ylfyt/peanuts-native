@@ -142,6 +142,6 @@ public final class EdenHostConfig {
         boolean rfc1918 = o[0] == 10
                 || (o[0] == 172 && o[1] >= 16 && o[1] <= 31)
                 || (o[0] == 192 && o[1] == 168);
-        return rfc1918 ? "Wi-Fi" : null;
+        return rfc1918 ? (tunnelIf ? "VPN" : "Wi-Fi") : null;
     }
 }

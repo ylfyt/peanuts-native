@@ -8,7 +8,7 @@ Off by default. Peanuts Local (`engine/peanuts/coop/` and `app/src/main/java/dev
 
 ```
 Library / EdenLobbyActivity (main process)
-  └─ EdenRoomService (exported="false", stopWithTask="true", zero notification)
+  └─ EdenRoomService (exported="false", stopWithTask="true"; zero notification in Join mode, ongoing notification while hosting)
        ├─ libnxeden.so (eden_lobby.c + vendored ENet) ── UDP ──► Eden Room Server
        └─ abstract AF_UNIX bridge (SO_PEERCRED uid-checked)
             ▲
@@ -39,7 +39,7 @@ GameActivity (:game process)
 | Persistent lobby, host server & JNI (`libnxeden.so`) | `engine/peanuts/coop_eden/{eden_host.h,eden_host.c,eden_lobby.h,eden_lobby.c,eden_lobby_jni.c}` |
 | Host dispatch (side-by-side with Local) | `engine/host/hle_coop.{h,c}`, `engine/host/hle_net.c`, `engine/host/hle_offline.c`, `engine/peanuts/peanuts_local.c` |
 | Vendored ENet | `third_party/enet/` (listed in `third_party/README.md` and `app/NOTICE.md`) |
-| Android launcher, service & UI | `app/src/main/java/dev/peanuts/eden/*` (`EdenRoom`, `EdenRoomConfig`, `EdenRoomService`, `EdenLobbyActivity`, `EdenLobbyState`, `EdenLobbyNative`, `EdenInGameOverlay`, `EdenRoomTab`, `EdenPublicRoom`, `EdenPublicLobbyFetch`, `EdenRecentRooms`) |
+| Android launcher, service & UI | `app/src/main/java/dev/peanuts/eden/*` (`EdenRoom`, `EdenRoomConfig`, `EdenHostConfig`, `EdenRoomService`, `EdenLobbyActivity`, `EdenLobbyState`, `EdenLobbyNative`, `EdenInGameOverlay`, `EdenRoomTab`, `EdenPublicRoom`, `EdenPublicLobbyFetch`, `EdenRecentRooms`) |
 | Launcher / overlay / menu hooks | `dev.peanuts.play.PlayMode`, `MainActivity`, `GameActivity`, `ModsPanel`, `BottomPanel`, `GamePage`, `Hud`, `HudSettings`, `IconSpan`, `Overlay`, `nxlaunch.c` |
 | Tests | `tests/test_eden.py`, `app/src/jvmtest/java/dev/peanuts/eden/*`, `engine/host/tests/t_eden_dispatch.c`, `engine/peanuts/coop_eden/tests/{t_eden_host.c,t_coop_eden.c,t_eden_lobby.c}` |
 
@@ -83,6 +83,6 @@ GameActivity (:game process)
 ## TODO
 
 - [x] **Eden Room Hub & `Sheet` Modals:** Replace the form-first Connect screen with a responsive phone/tablet dashboard (Browse Public, Direct Connect `Sheet`, shared Username pill, Recent rooms front and center, ready for Host Room). See [hub-plan.md](hub-plan.md).
-- [ ] **Host Eden Room on Android:** Private LAN/Tailscale host server in `EdenRoomService` (`eden_host.{h,c}`), loopback self-join, foreground hosting notification with Recents swipe-away shutdown, and kick/ban controls. See [host-plan.md](host-plan.md).
-- [ ] **QoL, Reliability & Native Tests:** Live in-room ping, in-game 1-tap `Reconnect`, Public rooms `"My games"` filter & sort, pinned/favorite rooms, and native C tests wired into `tests/test_eden.py`. See [qol-plan.md](qol-plan.md).
+- [x] **Host Eden Room on Android:** Private Wi-Fi/VPN host server in `EdenRoomService` (`eden_host.{h,c}`), loopback self-join, foreground hosting notification with Recents swipe-away shutdown, and kick/ban controls. See [host-plan.md](host-plan.md).
+- [ ] **QoL, Reliability & Native Tests:** Live in-room ping, in-game 1-tap `Reconnect`, Public rooms `"My games"` filter & sort, pinned/favorite rooms, easier room sharing & discovery (TBD), and remaining native C tests wired into `tests/test_eden.py`. See [qol-plan.md](qol-plan.md).
 - [ ] **GitHub Actions APK Release:** Launcher icon (`ic_peanut_happy.xml`, `ic_peanut_happy_mono.xml`) is done; add `.github/workflows/build-eden.yml` on `peanuts-eden` (`workflow_dispatch` + `v*-eden.*` tags) to build the real-engine signed APK (`packer/android/build.sh` stage cached on `ubuntu-24.04` with `zsh`, .NET 10 SDK, NDK, Rust, and `fontTools`; signing via `NX_SIGN_STORE` / `NX_SIGN_ALIAS` / `NX_SIGN_PASS` secrets; `-PnxApp=peanuts -PnxRelease=true -PnxAppId=eden -PnxLabel="Peanuts Eden"`; `check-min-api.py`, `test_android_api31.py`, `check-apk-holes.py`).

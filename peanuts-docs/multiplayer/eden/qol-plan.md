@@ -4,7 +4,7 @@ Companion plan to [README.md](README.md). Status: **Planned**.
 
 ## Goal
 
-Add five quality-of-life, reliability, and test-automation improvements to Eden Room while preserving all boundaries in [README.md](README.md#contracts) (`engine/peanuts/coop/`, `app/src/main/java/dev/peanuts/local/`, `PlayersTab.java`, `SidePanel.java`, `Rail.java`, `MainActivity.java`, and `Hud.java` untouched).
+Add six quality-of-life, reliability, and test-automation improvements to Eden Room while preserving all boundaries in [README.md](README.md#contracts) (`engine/peanuts/coop/`, `app/src/main/java/dev/peanuts/local/`, `PlayersTab.java`, `SidePanel.java`, `Rail.java`, `MainActivity.java`, and `Hud.java` untouched).
 
 ---
 
@@ -62,6 +62,14 @@ Add five quality-of-life, reliability, and test-automation improvements to Eden 
 
 - Add a `Native` test class in `tests/test_eden.py` that compiles and runs `t_eden_dispatch`, `t_coop_eden`, and `t_eden_lobby` against vendored `third_party/zstd/zstddeclib.c` and `third_party/enet/*.c` (requires only `cc`, no system `libzstd-dev`), skipping `t_eden_lobby` when `sys.platform != 'linux'` (abstract `AF_UNIX` sockets).
 - Add a second-peer chat broadcast receipt assertion to `engine/peanuts/coop_eden/tests/t_eden_lobby.c`.
+
+---
+
+## 6. Easier Room Sharing & Discovery (TBD)
+
+- **7/10-char Crockford Base32 room code (TBD):** Case-insensitive, no symbols (`0-9A-Z` minus `I, L, O, U`), matching `dev.peanuts.local.RoomCode`'s alphabet. `7` chars for default port `24872`, `10` chars for custom port (covers all IPv4). Raw `ip:port` / hostname stays supported alongside it.
+- **Copy invite link / clipboard chip (TBD):** `Copy invite` link (deep link scheme to pre-fill Direct Connect on tap) and/or a 1-tap clipboard paste chip when the clipboard holds an `ip:port`, room code, or invite link.
+- **LAN mDNS / UDP broadcast discovery (TBD):** Advertise hosted rooms on the same Wi-Fi so nearby devices see them and join without typing an address.
 
 ---
 

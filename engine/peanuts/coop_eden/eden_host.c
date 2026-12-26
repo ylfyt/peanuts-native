@@ -76,7 +76,7 @@ static void set_err(char *out, size_t cap, const char *msg) {
     if (out && cap) snprintf(out, cap, "%s", msg ? msg : "");
 }
 
-static void clean_single_line(char *dst, size_t cap, const char *src, int trim) {
+static void clean_single_line(char *dst, size_t cap, const char *src) {
     if (!cap) return;
     size_t i = 0, j = 0;
     for (; src && src[i] && j + 1 < cap; i++) {
@@ -84,7 +84,6 @@ static void clean_single_line(char *dst, size_t cap, const char *src, int trim) 
         dst[j++] = (b == '\r' || b == '\n' || b == '\t') ? ' ' : (char)b;
     }
     dst[j] = 0;
-    if (!trim) return;
     size_t start = 0;
     while (start < j && dst[start] == ' ') start++;
     while (j > start && dst[j - 1] == ' ') j--;
@@ -268,13 +267,13 @@ static void handle_join(eden_host *h, ENetPeer *p, const uint8_t *d, size_t len)
         snprintf(h->host_nick, sizeof h->host_nick, "%s", m->nick);
     }
 
+    broadcast_status(h, CE_STATUS_MEMBER_JOIN, m->nick);
+    room_information(h);
     ce_w w = {0};
     ce_cw_u8(&w, CE_ID_JOIN_SUCCESS);
     ce_cw_raw(&w, ip, 4);
     to_peer(p, &w);
     free(w.p);
-    broadcast_status(h, CE_STATUS_MEMBER_JOIN, m->nick);
-    room_information(h);
 }
 
 static void handle_relay(eden_host *h, ENetPeer *from, const uint8_t *d, size_t len) {
@@ -440,7 +439,7 @@ static void *host_main(void *arg) {
 eden_host *eden_host_create(const char *room_name, uint16_t port, int slots, const char *pass,
                             char *err_out, size_t err_cap) {
     char rname[65];
-    clean_single_line(rname, sizeof rname, room_name, 1);
+    clean_single_line(rname, sizeof rname, room_name);
     if (!rname[0]) {
         set_err(err_out, err_cap, "Enter a room name (1 to 64 characters).");
         return NULL;
@@ -449,11 +448,17 @@ eden_host *eden_host_create(const char *room_name, uint16_t port, int slots, con
         set_err(err_out, err_cap, "Max players must be between 2 and 16.");
         return NULL;
     }
-    char pbuf[64];
-    clean_single_line(pbuf, sizeof pbuf, pass, 0);
-    if (pass && strlen(pass) >= sizeof pbuf) {
-        set_err(err_out, err_cap, "Password is too long (max 63 bytes).");
-        return NULL;
+    char pbuf[64] = {0};
+    if (pass) {
+        if (strchr(pass, '\r') || strchr(pass, '\n')) {
+            set_err(err_out, err_cap, "Password must be a single line.");
+            return NULL;
+        }
+        if (strlen(pass) >= sizeof pbuf) {
+            set_err(err_out, err_cap, "Password is too long (max 63 bytes).");
+            return NULL;
+        }
+        snprintf(pbuf, sizeof pbuf, "%s", pass);
     }
 
     pthread_once(&g_host_enet_once, host_enet_once);
@@ -478,7 +483,7 @@ eden_host *eden_host_create(const char *room_name, uint16_t port, int slots, con
     h->host = enet_host_create(&addr, (size_t)slots + HOST_EXTRA_PEERS, 1, 0, 0);
     if (!h->host) {
         char msg[96];
-        snprintf(msg, sizeof msg, port ? "Port %u is already in use." : "Could not bind UDP port.", (unsigned)port);
+        snprintf(msg, sizeof msg, port ? "Could not bind UDP port %u (already in use or restricted)." : "Could not bind UDP port.", (unsigned)port);
         set_err(err_out, err_cap, msg);
         free(h);
         return NULL;

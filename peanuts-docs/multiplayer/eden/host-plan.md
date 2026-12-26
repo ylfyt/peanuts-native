@@ -1,6 +1,6 @@
 # Host Eden Room on Android
 
-Companion plan to [README.md](README.md). Status: **Implemented (pending on-device verification)**.
+Companion plan to [README.md](README.md). Status: **Done**.
 
 ## Goal
 
@@ -103,13 +103,3 @@ Let an Android device host a private Eden-compatible multiplayer room (network v
 | **JVM** | `EdenHostConfigJvmTest` | Room name/optional port/slots validation (reusing `EdenRoomConfig` validators), `host.txt` serialize/parse round-trip, and IPv4 LAN/Tailscale classification (filtering `rmnet`/`ccmni`/`clat`/`v4-`/`169.254` and carrier CGNAT) |
 | **Manifest / API Lint / Docs** | `tests/test_eden.py`, `packer/tests/test_android_api31.py`, `packer/tests/test_docs.py` | Foreground service declaration valid; API 34 `startForeground` & API 33 `POST_NOTIFICATIONS` guards pass lint; Join mode stays zero-notification; `libnxhost.so` does not link `eden_host.c`; no leftover `COOP_EDEN_TEST_SERVER` |
 | **On-Device** | Phone hosts over Wi-Fi LAN & Tailscale (mobile data on/off) | Ongoing hosting notification appears while server is active, updates only on name/count change, opens existing Lobby without stacking duplicates, and clears on close; bind failure shows error in Host sheet; clean close shows zero error banner; swiping the app from Android Recents immediately stops the server, clears the notification, and sends `CE_ID_CLOSE_ROOM` to peers; Eden PC / second phone joins, exchanges chat, plays local-wireless game, tests Kick/Ban |
-
----
-
-## 6. Easier Room Sharing & Discovery (TBD)
-
-Not required for the initial Host Room milestone; revisit after basic hosting and `ip:port` join are verified.
-
-- **7/10-char Crockford Base32 room code (TBD):** Case-insensitive, no symbols (`0-9A-Z` minus `I, L, O, U`), matching `dev.peanuts.local.RoomCode`'s alphabet. `7` chars for default port `24872`, `10` chars for custom port (covers all IPv4). Raw `ip:port` / hostname stays supported alongside it.
-- **Copy invite link / clipboard chip (TBD):** `Copy invite` link (deep link scheme to pre-fill Direct Connect on tap) and/or a 1-tap clipboard paste chip when the clipboard holds an `ip:port`, room code, or invite link.
-- **LAN mDNS / UDP broadcast discovery (TBD):** Advertise hosted rooms on the same Wi-Fi so nearby devices see them and join without typing an address.

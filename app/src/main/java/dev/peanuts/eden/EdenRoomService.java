@@ -37,6 +37,7 @@ public final class EdenRoomService extends Service {
 
     static final String ACTION_CONNECT = "dev.peanuts.eden.CONNECT";
     static final String ACTION_HOST = "dev.peanuts.eden.HOST";
+    static final String ACTION_REPOST_NOTE = "dev.peanuts.eden.REPOST_NOTE";
     static final String ACTION_DISCONNECT = "dev.peanuts.eden.DISCONNECT";
     static final String EXTRA_HOST = "host";
     static final String EXTRA_PORT = "port";
@@ -75,6 +76,7 @@ public final class EdenRoomService extends Service {
     private volatile int opGen;
     private String activeHost = "";
     private int activePort;
+    private int activeSlots;
     private String activePass = "";
     private boolean activePublic;
     private boolean recentWritten;
@@ -206,6 +208,13 @@ public final class EdenRoomService extends Service {
         if (!hosting) return new String[0];
         String[] list = EdenLobbyNative.hostBanList();
         return list != null ? list : new String[0];
+    }
+
+    static void repostHostNote(Context c) {
+        if (!hosting) return;
+        try {
+            c.startService(new Intent(c, EdenRoomService.class).setAction(ACTION_REPOST_NOTE));
+        } catch (RuntimeException ignored) {}
     }
 
     static void clearFailure() {
@@ -408,12 +417,23 @@ public final class EdenRoomService extends Service {
             stopAll();
             return START_NOT_STICKY;
         }
+        if (ACTION_REPOST_NOTE.equals(action)) {
+            if (hosting && fgActive) {
+                lastNoteKey = "";
+                updateHostNoteIfChanged(currentState.roomName, currentState.members.size(),
+                        currentState.slots > 0 ? currentState.slots : activeSlots);
+            } else if (!currentState.isSessionOpen()) {
+                stopSelf();
+            }
+            return START_NOT_STICKY;
+        }
         if (ACTION_HOST.equals(action)) {
             String roomName = i.getStringExtra(EXTRA_ROOM_NAME);
             int port = i.getIntExtra(EXTRA_PORT, EdenRoomConfig.DEFAULT_PORT);
             int slots = i.getIntExtra(EXTRA_SLOTS, EdenHostConfig.DEFAULT_SLOTS);
             String nick = i.getStringExtra(EXTRA_NICK);
             String pass = i.getStringExtra(EXTRA_PASS);
+            activeSlots = slots;
             startHostForeground(roomName, 0, slots);
             ensureNative();
             final int gen = ++opGen;

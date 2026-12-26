@@ -170,9 +170,12 @@ int main(void) {
     assert(eden_host_create("   ", 0, 4, "", err, sizeof err) == NULL && err[0] != 0);
     assert(eden_host_create("Room", 0, 1, "", err, sizeof err) == NULL && err[0] != 0);
     assert(eden_host_create("Room", 0, 17, "", err, sizeof err) == NULL && err[0] != 0);
+    assert(eden_host_create("Room", 0, 4, "bad\npass", err, sizeof err) == NULL && err[0] != 0);
+    char long_pw[65]; memset(long_pw, 'x', 64); long_pw[64] = 0;
+    assert(eden_host_create("Room", 0, 4, long_pw, err, sizeof err) == NULL && err[0] != 0);
 
-    // 2. Bind ephemeral 2-slot room (host + 1 guest)
-    eden_host *h = eden_host_create("Test Host Room", 0, 2, "pw123", err, sizeof err);
+    // 2. Bind ephemeral 2-slot room (host + 1 guest) with a tab in the password (preserved verbatim)
+    eden_host *h = eden_host_create("Test Host Room", 0, 2, "pw\t123", err, sizeof err);
     assert(h != NULL);
     uint16_t port = eden_host_port(h);
     assert(port > 0);
@@ -189,12 +192,12 @@ int main(void) {
 
     cli_connect(&clis[1], port);
     assert(wait_connected(&clis[1], 2000));
-    cli_send_join(&clis[1], "GuestOne", "pw123", auto_ip);
+    cli_send_join(&clis[1], "GuestOne", "pw\t123", auto_ip);
     assert(wait_id(&clis[1], CE_ID_JOIN_SUCCESS, 2000));
 
     cli_connect(&clis[2], port);
     assert(wait_connected(&clis[2], 2000));
-    cli_send_join(&clis[2], "GuestTwo", "pw123", auto_ip);
+    cli_send_join(&clis[2], "GuestTwo", "pw\t123", auto_ip);
     assert(wait_id(&clis[2], CE_ID_ROOM_IS_FULL, 2000));
     pump_all(clis, 3, 150);
     assert(clis[2].disconnected);
@@ -202,7 +205,7 @@ int main(void) {
     // 4. Loopback host STILL joins its reserved slot!
     cli_connect(&clis[0], port);
     assert(wait_connected(&clis[0], 2000));
-    cli_send_join(&clis[0], "RoomHost", "pw123", auto_ip);
+    cli_send_join(&clis[0], "RoomHost", "pw\t123", auto_ip);
     assert(wait_id(&clis[0], CE_ID_JOIN_SUCCESS, 2000));
 
     // Self-kick/ban on loopback must be ignored
@@ -249,14 +252,14 @@ int main(void) {
     // Invalid requested virtual IP rejected with IP_COLLISION
     cli_connect(&clis[1], port);
     assert(wait_connected(&clis[1], 2000));
-    cli_send_join(&clis[1], "GuestOne", "pw123", bad_ip);
+    cli_send_join(&clis[1], "GuestOne", "pw\t123", bad_ip);
     assert(wait_id(&clis[1], CE_ID_IP_COLLISION, 2000));
     pump_all(clis, 2, 100);
 
     // Rejoin GuestOne, then ban by real transport IP (127.0.0.2)
     cli_connect(&clis[1], port);
     assert(wait_connected(&clis[1], 2000));
-    cli_send_join(&clis[1], "GuestOne", "pw123", auto_ip);
+    cli_send_join(&clis[1], "GuestOne", "pw\t123", auto_ip);
     assert(wait_id(&clis[1], CE_ID_JOIN_SUCCESS, 2000));
 
     assert(eden_host_ban(h, "GuestOne") == 0);
@@ -284,7 +287,20 @@ int main(void) {
 
     cli_connect(&clis[1], port);
     assert(wait_connected(&clis[1], 2000));
-    cli_send_join(&clis[1], "GuestOne", "pw123", auto_ip);
+    cli_send_join(&clis[1], "GuestOne", "pw\t123", auto_ip);
+    assert(wait_id(&clis[1], CE_ID_JOIN_SUCCESS, 2000));
+
+    // Clear bans API
+    assert(eden_host_ban(h, "GuestOne") == 0);
+    assert(wait_id(&clis[1], CE_ID_HOST_BANNED, 2000));
+    pump_all(clis, 2, 100);
+    assert(eden_host_ban_list(h, bans, 8) == 1);
+    eden_host_clear_bans(h);
+    msleep(30);
+    assert(eden_host_ban_list(h, bans, 8) == 0);
+    cli_connect(&clis[1], port);
+    assert(wait_connected(&clis[1], 2000));
+    cli_send_join(&clis[1], "GuestOne", "pw\t123", auto_ip);
     assert(wait_id(&clis[1], CE_ID_JOIN_SUCCESS, 2000));
 
     // 6. Destroy sends CE_ID_CLOSE_ROOM to remote guest (127.0.0.2) and skips loopback host (127.0.0.1)

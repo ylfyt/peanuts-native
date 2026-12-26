@@ -56,6 +56,8 @@ public final class EdenHostConfigJvmTest {
         check("VPN".equals(EdenHostConfig.classifyInterfaceIp("tun0", "100.101.102.103", false)), "tun0 vpn");
         check("VPN".equals(EdenHostConfig.classifyInterfaceIp("tailscale0", "100.64.0.1", false)), "tailscale0 vpn");
         check("VPN".equals(EdenHostConfig.classifyInterfaceIp("ppp0", "100.127.255.1", true)), "vpn transport");
+        check("VPN".equals(EdenHostConfig.classifyInterfaceIp("tun0", "10.8.0.2", false)), "wireguard/openvpn 10.x");
+        check("VPN".equals(EdenHostConfig.classifyInterfaceIp("zt0", "192.168.192.10", true)), "zerotier vpn transport");
         check(EdenHostConfig.classifyInterfaceIp("wlan0", "169.254.1.2", false) == null, "link-local");
         check(EdenHostConfig.classifyInterfaceIp("lo", "127.0.0.1", false) == null, "loopback");
 

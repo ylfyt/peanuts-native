@@ -145,6 +145,7 @@ public final class EdenInGameOverlay {
         if (!sendToService(EdenRoomService.MSG_DISCONNECT, 0, null)) {
             EdenRoomService.disconnect(activity);
         }
+        hosting = false;
         lobbyState = EdenLobbyState.off();
         updateHud(EdenLobbyState.OFF, "offline");
         for (EdenRoomService.Listener l : listeners) l.onLobbyState(lobbyState);

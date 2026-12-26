@@ -99,6 +99,10 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
 
     // Host Room modal (with inline starting state and bind error)
     private AlertDialog hostDialog;
+    private AlertDialog modDialog;
+    private final Runnable refreshBannedTask = () -> {
+        if (!isFinishing() && !isDestroyed()) refreshBannedButton(EdenRoomService.isHosting());
+    };
     private EditText hostNameIn, hostPortIn, hostSlotsIn, hostPassIn;
     private TextView hostErrorBox, hostLoadingText;
     private View hostLoadingRow;
@@ -206,8 +210,10 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     @Override protected void onStop() {
         dismissDirectConnectDialog();
         dismissHostDialog();
+        dismissModDialog();
         dismissPublicConfirmDialog();
         dismissConnectingDialog();
+        if (playersList != null) playersList.removeCallbacks(refreshBannedTask);
         EdenRoomService.removeListener(this);
         super.onStop();
     }
@@ -216,13 +222,24 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         dismissUsernameDialog();
         dismissDirectConnectDialog();
         dismissHostDialog();
+        dismissModDialog();
         dismissPublicConfirmDialog();
         dismissConnectingDialog();
+        if (playersList != null) playersList.removeCallbacks(refreshBannedTask);
         publicFetchGen++;
         httpExec.shutdownNow();
         pingExec.shutdownNow();
         if (isFinishing()) EdenRoomService.clearFailure();
         super.onDestroy();
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_NOTIFY && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED
+                && EdenRoomService.isHosting()) {
+            EdenRoomService.repostHostNote(this);
+        }
     }
 
     @Override public void onBackPressed() {
@@ -1623,6 +1640,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     }
 
     private void applyDisconnectedModeUi(EdenLobbyState s) {
+        dismissModDialog();
         hubScroll.setVisibility(browsingPublic ? View.GONE : View.VISIBLE);
         publicRoot.setVisibility(browsingPublic ? View.VISIBLE : View.GONE);
         lobbyRoot.setVisibility(View.GONE);
@@ -1770,12 +1788,13 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             EdenRoomService.disconnect(this);
             return;
         }
-        new Sheet(this)
+        if (isFinishing() || isDestroyed()) return;
+        showModDialog(new Sheet(this)
                 .setTitle("Close room?")
                 .setMessage("All connected players will be disconnected.")
-                .setPositiveButton("Close room", (d, w) -> EdenRoomService.disconnect(this))
+                .setPositiveButton("Close room", (x, w) -> EdenRoomService.disconnect(this))
                 .setNegativeButton("Cancel", null)
-                .show();
+                .create());
     }
 
     private void openHostSheet() {
@@ -1958,10 +1977,17 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         hostAddrScroll.setVisibility(View.VISIBLE);
         List<EdenHostConfig.ShareAddr> addrs = EdenRoom.shareableAddresses(this);
         if (addrs.isEmpty()) {
-            hostAddrBar.addView(PUi.small(this, "Connect to Wi-Fi or a VPN to share address (port " + port + ")"), PUi.weight());
+            TextView empty = PUi.small(this, "Connect to Wi-Fi or a VPN to share address (port " + port + ") \u00b7 Tap to refresh");
+            empty.setClickable(true);
+            empty.setFocusable(true);
+            empty.setOnClickListener(v -> {
+                lastHostAddrPort = -1;
+                refreshHostAddrBar(s, EdenRoomService.isHosting());
+            });
+            hostAddrBar.addView(empty, PUi.wrap());
             return;
         }
-        for (int i = 0; i < Math.min(2, addrs.size()); i++) {
+        for (int i = 0; i < addrs.size(); i++) {
             EdenHostConfig.ShareAddr a = addrs.get(i);
             String ipPort = a.ip + ":" + port;
             TextView chip = PUi.chip(this, a.formatted(port) + " \u00b7 Copy");
@@ -1993,32 +2019,51 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         if (n > 0) bannedBtn.setText("Banned (" + n + ")");
     }
 
+    private void showModDialog(AlertDialog d) {
+        dismissModDialog();
+        d.setOnDismissListener(x -> { if (modDialog == d) modDialog = null; });
+        modDialog = d;
+        d.show();
+    }
+
+    private void dismissModDialog() {
+        if (modDialog != null) {
+            if (modDialog.isShowing()) modDialog.dismiss();
+            modDialog = null;
+        }
+    }
+
+    private void scheduleBannedRefresh() {
+        if (playersList == null) return;
+        playersList.removeCallbacks(refreshBannedTask);
+        playersList.postDelayed(refreshBannedTask, 80);
+    }
+
     private void openMemberModSheet(EdenLobbyState.Member m) {
         if (isFinishing() || isDestroyed() || !EdenRoomService.isHosting()) return;
         Sheet.Body body = new Sheet.Body(this);
         body.text(m.gameDisplay());
-        AlertDialog d = new Sheet(this)
+        showModDialog(new Sheet(this)
                 .setTitle(m.nick)
                 .setView(body)
                 .setPositiveButton("Kick", (x, w) -> confirmModAction(m.nick, false))
                 .setNeutralButton("Ban", (x, w) -> confirmModAction(m.nick, true))
                 .setNegativeButton("Cancel", null)
-                .create();
-        d.show();
+                .create());
     }
 
     private void confirmModAction(String nick, boolean ban) {
-        new Sheet(this)
+        showModDialog(new Sheet(this)
                 .setTitle((ban ? "Ban " : "Kick ") + nick + "?")
                 .setMessage(ban ? "They will be disconnected and their IP blocked for this session."
                         : "They will be disconnected from the room.")
-                .setPositiveButton(ban ? "Ban" : "Kick", (d, w) -> {
+                .setPositiveButton(ban ? "Ban" : "Kick", (x, w) -> {
                     boolean ok = ban ? EdenRoomService.ban(nick) : EdenRoomService.kick(nick);
                     Toasts.makeText(this, ok ? (ban ? "Banned " : "Kicked ") + nick : "Action failed.", Toast.LENGTH_SHORT).show();
-                    if (ban) playersList.postDelayed(() -> refreshBannedButton(EdenRoomService.isHosting()), 80);
+                    if (ban) scheduleBannedRefresh();
                 })
                 .setNegativeButton("Cancel", null)
-                .show();
+                .create());
     }
 
     private void openBannedSheet() {
@@ -2029,7 +2074,6 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             return;
         }
         Sheet.Body body = new Sheet.Body(this);
-        AlertDialog[] ref = new AlertDialog[1];
         for (String ip : bans) {
             LinearLayout row = PUi.row(this);
             row.setPadding(0, PUi.dp(this, 6), 0, PUi.dp(this, 6));
@@ -2037,8 +2081,8 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             Button ub = PUi.button(this, "Unban", PUi.Kind.TONAL, v -> {
                 EdenRoomService.unban(ip);
                 Toasts.makeText(this, "Unbanned " + ip, Toast.LENGTH_SHORT).show();
-                if (ref[0] != null) ref[0].dismiss();
-                playersList.postDelayed(() -> refreshBannedButton(EdenRoomService.isHosting()), 80);
+                dismissModDialog();
+                scheduleBannedRefresh();
             });
             ub.setTextSize(12);
             ub.setMinHeight(PUi.dp(this, 32));
@@ -2046,17 +2090,16 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             row.addView(ub, PUi.wrap());
             body.add(row, 0);
         }
-        ref[0] = new Sheet(this)
+        showModDialog(new Sheet(this)
                 .setTitle("Banned IPs")
                 .setView(body)
-                .setNeutralButton("Clear all", (d, w) -> {
+                .setNeutralButton("Clear all", (x, w) -> {
                     EdenRoomService.clearBans();
                     Toasts.makeText(this, "Cleared session bans", Toast.LENGTH_SHORT).show();
-                    playersList.postDelayed(() -> refreshBannedButton(EdenRoomService.isHosting()), 80);
+                    scheduleBannedRefresh();
                 })
                 .setPositiveButton("Close", null)
-                .create();
-        ref[0].show();
+                .create());
     }
 
     private void renderMembers(EdenLobbyState s) {
