@@ -14,6 +14,7 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../host ${CMAKE_CURRENT_BINAR
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../../../engine/peanuts/import ${CMAKE_CURRENT_BINARY_DIR}/nximport)   # the importer (libnximport.so, dev.peanuts.importer.Native)
 if(EXISTS "${NX_REPO_ROOT}/engine/peanuts/coop_eden/eden_lobby.h" AND TARGET enet)
   add_library(nxeden SHARED
+    ${NX_REPO_ROOT}/engine/peanuts/coop_eden/eden_host.c
     ${NX_REPO_ROOT}/engine/peanuts/coop_eden/eden_lobby.c
     ${NX_REPO_ROOT}/engine/peanuts/coop_eden/eden_lobby_jni.c
     ${NX_REPO_ROOT}/engine/peanuts/coop_eden/eden_wire.c)

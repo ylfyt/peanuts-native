@@ -3,18 +3,29 @@ package dev.peanuts.eden;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.net.ConnectivityManager;
+import android.net.LinkAddress;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Process;
 import android.util.Log;
 import android.view.View;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.InterfaceAddress;
+import java.net.NetworkInterface;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import dev.peanuts.app.R;
 import dev.peanuts.local.ArmedStart;
@@ -35,6 +46,7 @@ public final class EdenRoom {
 
     private static final String TAG = "peanuts-eden";
     private static final String FILE_REL = "eden/room.txt";
+    private static final String HOST_FILE_REL = "eden/host.txt";
     private static final String RECENTS_REL = "eden/recents.txt";
     private static final String LOBBY_URL_REL = "eden/lobby_url.txt";
     private static final String UID_REL = "eden/uid.txt";
@@ -59,6 +71,64 @@ public final class EdenRoom {
 
     static boolean save(Context c, EdenRoomConfig cfg) {
         return writeAtomic(new File(c.getFilesDir(), FILE_REL), cfg.serialize());
+    }
+
+    public static EdenHostConfig readHostConfig(Context c) {
+        File f = new File(c.getFilesDir(), HOST_FILE_REL);
+        if (!f.isFile()) return EdenHostConfig.empty();
+        try {
+            String text = new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8);
+            return EdenHostConfig.parse(text);
+        } catch (IOException e) {
+            Log.w(TAG, "host config read failed: " + e);
+            return EdenHostConfig.empty();
+        }
+    }
+
+    static boolean saveHostConfig(Context c, EdenHostConfig cfg) {
+        return writeAtomic(new File(c.getFilesDir(), HOST_FILE_REL), cfg.serialize());
+    }
+
+    /** Enumerates shareable Wi-Fi and VPN IPv4 addresses, filtering cellular CGNAT and link-local addresses. */
+    public static List<EdenHostConfig.ShareAddr> shareableAddresses(Context c) {
+        List<EdenHostConfig.ShareAddr> wifi = new ArrayList<>();
+        List<EdenHostConfig.ShareAddr> vpn = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        Set<String> vpnIps = new HashSet<>();
+        try {
+            ConnectivityManager cm = c.getSystemService(ConnectivityManager.class);
+            if (cm != null) {
+                for (Network n : cm.getAllNetworks()) {
+                    NetworkCapabilities caps = cm.getNetworkCapabilities(n);
+                    if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue;
+                    LinkProperties lp = cm.getLinkProperties(n);
+                    if (lp == null) continue;
+                    for (LinkAddress la : lp.getLinkAddresses()) {
+                        InetAddress a = la.getAddress();
+                        if (a instanceof Inet4Address) vpnIps.add(a.getHostAddress());
+                    }
+                }
+            }
+            for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!ni.isUp() || ni.isLoopback()) continue;
+                String name = ni.getName();
+                for (InterfaceAddress ia : ni.getInterfaceAddresses()) {
+                    InetAddress a = ia.getAddress();
+                    if (!(a instanceof Inet4Address)) continue;
+                    String ip = a.getHostAddress();
+                    if (ip == null || !seen.add(ip)) continue;
+                    String label = EdenHostConfig.classifyInterfaceIp(name, ip, vpnIps.contains(ip));
+                    if ("Wi-Fi".equals(label)) wifi.add(new EdenHostConfig.ShareAddr(label, ip));
+                    else if ("VPN".equals(label)) vpn.add(new EdenHostConfig.ShareAddr(label, ip));
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            Log.w(TAG, "shareableAddresses: " + e);
+        }
+        List<EdenHostConfig.ShareAddr> out = new ArrayList<>(wifi.size() + vpn.size());
+        out.addAll(wifi);
+        out.addAll(vpn);
+        return out;
     }
 
     public static List<EdenRecentRooms.Entry> readRecents(Context c) {

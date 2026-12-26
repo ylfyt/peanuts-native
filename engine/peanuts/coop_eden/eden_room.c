@@ -87,7 +87,7 @@ static const char *refusal(uint8_t id) {
     return NULL;
 }
 
-typedef struct { ENetHost *client; ENetPeer *peer; int ipc_fd; int ipc_drop; uint64_t deadline, retry_at; void *srv; } net_t;
+typedef struct { ENetHost *client; ENetPeer *peer; int ipc_fd; int ipc_drop; uint64_t deadline, retry_at; } net_t;
 
 static void reset_room_state(coop_eden_node *n, const char *why) {
     ce_lock(n);
@@ -232,12 +232,6 @@ static void *net_main(void *arg) {
     net_t t = {0}; t.ipc_fd = -1;
     t.client = enet_host_create(NULL, 1, 1, 0, 0);
     if (!t.client) { ce_log(n, "[RED] room: ENet could not make its client host: local wireless stays off"); return NULL; }
-#ifdef COOP_EDEN_TEST_SERVER
-    if (n->hosting) {
-        t.srv = ce_srv_create(n, n->port);
-        if (!t.srv) ce_log(n, "[RED] room: could not open a room on UDP port %u (taken?): joining it anyway, in case another app hosts it", n->port);
-    }
-#endif
     while (!atomic_load(&n->stop)) {
         uint64_t now = now_ms();
         if (!t.peer && now >= t.retry_at) {
@@ -261,11 +255,8 @@ static void *net_main(void *arg) {
             snprintf(n->error, sizeof n->error, "no answer");
             drop(n, &t, "no answer");
         }
-#ifdef COOP_EDEN_TEST_SERVER
-        if (t.srv) ce_srv_service(t.srv);
-#endif
         ENetEvent ev;
-        int got = enet_host_service(t.client, &ev, t.srv ? 2 : 5);
+        int got = enet_host_service(t.client, &ev, 5);
         while (got > 0) {
             if (ev.type == ENET_EVENT_TYPE_CONNECT) send_join(n, &t);
             else if (ev.type == ENET_EVENT_TYPE_RECEIVE) { on_receive(n, &t, ev.packet->data, ev.packet->dataLength); enet_packet_destroy(ev.packet); }
@@ -282,9 +273,6 @@ static void *net_main(void *arg) {
     }
     if (t.peer) { enet_peer_disconnect_now(t.peer, 0); }
     enet_host_destroy(t.client);
-#ifdef COOP_EDEN_TEST_SERVER
-    if (t.srv) ce_srv_destroy(t.srv);
-#endif
     return NULL;
 }
 
@@ -313,15 +301,7 @@ coop_eden_node *coop_eden_env_node(const coop_eden_hooks *h) {
         size_t sl = strlen(sock);
         if (!sl || sl >= sizeof n->ipc) goto bad;
         memcpy(n->ipc, sock, sl + 1);
-    }
-#ifdef COOP_EDEN_TEST_SERVER
-    else if (!strcmp(e, "host") || !strncmp(e, "host:", 5)) {
-        if (e[4] == ':' && !parse_port(e + 5, &n->port)) goto bad;
-        n->hosting = 1;
-        strcpy(n->server, "127.0.0.1");
-    }
-#endif
-    else {
+    } else {
         const char *a = !strncmp(e, "join:", 5) ? e + 5 : e;
         const char *colon = strchr(a, ':');
         if (colon && strchr(colon + 1, ':')) goto bad;   // multiple colons (e.g. unbracketed IPv6)
@@ -344,10 +324,6 @@ coop_eden_node *coop_eden_env_node(const coop_eden_hooks *h) {
         snprintf(n->nick, sizeof n->nick, "Peanuts-%04x", (unsigned)((ts.tv_nsec ^ (long)getpid() * 2654435761u) & 0xFFFF));
     }
     snprintf(n->pass, sizeof n->pass, "%s", nz(getenv("DM_EDEN_PASS")));
-#ifdef COOP_EDEN_TEST_SERVER
-    snprintf(n->room_name, sizeof n->room_name, "%s's room", n->nick);
-    n->slots = 16;
-#endif
     if (n->h.game) n->h.game(n->h.user, n->game_name, sizeof n->game_name, &n->title_id, n->game_version, sizeof n->game_version);
     n->next_port = 49152;
 
@@ -359,7 +335,6 @@ coop_eden_node *coop_eden_env_node(const coop_eden_hooks *h) {
     pthread_mutex_init(&n->send_mu, NULL);
     if (pthread_create(&n->thread, NULL, net_main, n)) { ce_log(n, "[RED] room: no network thread"); goto bad; }
     if (n->ipc[0]) ce_log(n, "room: attaching via persistent lobby bridge (%s)", n->ipc);
-    else if (n->hosting) ce_log(n, "room: hosting \"%s\" on UDP port %u (%d slots%s) as %s", n->room_name, n->port, n->slots, *n->pass ? ", with a password" : "", n->nick);
     else ce_log(n, "room: joining %s:%u as %s%s", n->server, n->port, n->nick, *n->pass ? " with a password" : "");
     return n;
 bad:

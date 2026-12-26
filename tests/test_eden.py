@@ -20,8 +20,22 @@ class Wiring(unittest.TestCase):
         m = src(APP / 'main/AndroidManifest.xml')
         self.assertIn('android:name="dev.peanuts.eden.EdenRoomService"', m)
         self.assertIn('android:exported="false" android:stopWithTask="true"', m)
+        self.assertIn('FOREGROUND_SERVICE_SPECIAL_USE', m)
+        self.assertIn('android:foregroundServiceType="specialUse"', m)
+        self.assertIn('android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE', m)
+        svc = src(EDEN / 'EdenRoomService.java')
+        self.assertIn('Build.VERSION.SDK_INT >= 34', svc)
+        self.assertIn('FOREGROUND_SERVICE_TYPE_SPECIAL_USE', svc)
         b = src(APP / 'main/res/xml/data_extraction_rules.xml')
         self.assertEqual(b.count('<exclude domain="file" path="eden" />'), 2)
+
+    def test_eden_host_only_in_nxeden(self):
+        app_cm = src(APP / 'main/cpp/CMakeLists.txt')
+        host_cm = src(ROOT / 'app/host/CMakeLists.txt')
+        self.assertIn('eden_host.c', app_cm)
+        self.assertNotIn('eden_host.c', host_cm)
+        self.assertNotIn('COOP_EDEN_TEST_SERVER', src(ROOT / 'engine/peanuts/coop_eden/coop_eden.h'))
+        self.assertNotIn('COOP_EDEN_TEST_SERVER', src(ROOT / 'engine/peanuts/coop_eden/eden_room.c'))
 
     def test_password_redacted_in_run_log(self):
         c = src(APP / 'main/cpp/nxlaunch.c')
@@ -51,11 +65,13 @@ class Jvm(unittest.TestCase):
         srcs = [
             APP / 'main/java/dev/peanuts/ctl/Json.java',
             EDEN / 'EdenRoomConfig.java',
+            EDEN / 'EdenHostConfig.java',
             EDEN / 'EdenLobbyState.java',
             EDEN / 'EdenPublicRoom.java',
             EDEN / 'EdenPublicLobbyFetch.java',
             EDEN / 'EdenRecentRooms.java',
             TEST / 'EdenRoomConfigJvmTest.java',
+            TEST / 'EdenHostConfigJvmTest.java',
             TEST / 'EdenLobbyStateJvmTest.java',
             TEST / 'EdenPublicRoomJvmTest.java',
             TEST / 'EdenRecentRoomsJvmTest.java',
@@ -64,10 +80,32 @@ class Jvm(unittest.TestCase):
             c = subprocess.run(['javac', '-Xlint:all', '-Werror', '-encoding', 'UTF-8', '-d', t] + [str(s) for s in srcs],
                                capture_output=True, text=True)
             self.assertEqual(c.returncode, 0, c.stderr)
-            for name in ('EdenRoomConfigJvmTest', 'EdenLobbyStateJvmTest', 'EdenPublicRoomJvmTest', 'EdenRecentRoomsJvmTest'):
+            for name in ('EdenRoomConfigJvmTest', 'EdenHostConfigJvmTest', 'EdenLobbyStateJvmTest',
+                         'EdenPublicRoomJvmTest', 'EdenRecentRoomsJvmTest'):
                 r = subprocess.run(['java', '-ea', '-cp', t, f'dev.peanuts.eden.{name}'], capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, f'{name}: {r.stderr}')
                 self.assertEqual(r.stdout.strip(), 'ok', name)
+
+
+@unittest.skipUnless(shutil.which('clang') or shutil.which('gcc'), 'no C compiler')
+class Native(unittest.TestCase):
+    def test_eden_host_native(self):
+        cc = shutil.which('clang') or shutil.which('gcc')
+        coop = ROOT / 'engine/peanuts/coop_eden'
+        enet = sorted((ROOT / 'third_party/enet').glob('*.c'))
+        with tempfile.TemporaryDirectory() as t:
+            exe = Path(t) / 't_eden_host'
+            cmd = [
+                cc, '-O1', '-g', '-Wall', '-Wextra', '-Wno-unused-parameter', '-pthread',
+                '-DCE_NO_ZSTD=1', f'-I{coop}', f'-I{ROOT / "third_party/enet/include"}',
+                str(coop / 'tests/t_eden_host.c'), str(coop / 'eden_host.c'), str(coop / 'eden_wire.c'),
+                *[str(f) for f in enet], '-o', str(exe),
+            ]
+            c = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertEqual(c.returncode, 0, c.stderr)
+            r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn('OK: t_eden_host', r.stdout)
 
 
 if __name__ == '__main__':

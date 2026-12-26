@@ -1,8 +1,14 @@
 package dev.peanuts.eden;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
@@ -20,19 +26,25 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * In-app service owning the single Eden Room ENet connection, chat/member state, and local {@code AF_UNIX} relay for {@code :game}.
- * Starts on Connect, stays alive while bound to {@code GameActivity} during gameplay, and disconnects/stops automatically when the app is closed.
+ * In-app service owning the single Eden Room ENet connection, optional local host server, chat/member state,
+ * and local {@code AF_UNIX} relay for {@code :game}.
+ * Join mode stays zero-notification; Host mode shows a low-priority ongoing notification until the room closes.
  */
 public final class EdenRoomService extends Service {
     private static final String TAG = "peanuts-eden";
+    private static final String HOST_CHANNEL = "eden_host";
+    private static final int HOST_NOTE_ID = 4201;
 
     static final String ACTION_CONNECT = "dev.peanuts.eden.CONNECT";
+    static final String ACTION_HOST = "dev.peanuts.eden.HOST";
     static final String ACTION_DISCONNECT = "dev.peanuts.eden.DISCONNECT";
     static final String EXTRA_HOST = "host";
     static final String EXTRA_PORT = "port";
     static final String EXTRA_NICK = "nick";
     static final String EXTRA_PASS = "pass";
     static final String EXTRA_PUBLIC = "is_public";
+    static final String EXTRA_ROOM_NAME = "room_name";
+    static final String EXTRA_SLOTS = "slots";
 
     // Messenger IPC between :game (GameActivity) and this service (main process)
     public static final int MSG_REGISTER = 1;
@@ -51,13 +63,16 @@ public final class EdenRoomService extends Service {
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private static volatile EdenLobbyState currentState = EdenLobbyState.off();
     private static volatile String currentRaw = "";
+    private static volatile boolean hosting;
 
     private final List<Messenger> gameClients = new ArrayList<>();
     private final List<Messenger> watchedClients = new ArrayList<>();
     private boolean inited;
-    private boolean destroyed;
+    private volatile boolean destroyed;
     private boolean pendingConnect;
-    private int opGen;
+    private boolean fgActive;
+    private String lastNoteKey = "";
+    private volatile int opGen;
     private String activeHost = "";
     private int activePort;
     private String activePass = "";
@@ -74,13 +89,13 @@ public final class EdenRoomService extends Service {
                     if (inited && b != null) {
                         EdenLobbyNative.setGame(b.getString("game_name", ""), b.getLong("title_id", 0L), b.getString("game_version", ""));
                     }
-                    pushToClient(msg.replyTo, currentState, currentRaw, watchedClients.contains(msg.replyTo));
+                    pushToClient(msg.replyTo, currentState, currentRaw, hosting, watchedClients.contains(msg.replyTo));
                     break;
                 case MSG_WATCH:
                     if (msg.replyTo == null) break;
                     if (msg.arg1 != 0) {
                         if (!watchedClients.contains(msg.replyTo)) watchedClients.add(msg.replyTo);
-                        pushToClient(msg.replyTo, currentState, currentRaw, true);
+                        pushToClient(msg.replyTo, currentState, currentRaw, hosting, true);
                     } else {
                         watchedClients.remove(msg.replyTo);
                     }
@@ -107,6 +122,10 @@ public final class EdenRoomService extends Service {
 
     public static EdenLobbyState current() {
         return currentState;
+    }
+
+    public static boolean isHosting() {
+        return hosting;
     }
 
     public static void addListener(Listener l) {
@@ -137,13 +156,56 @@ public final class EdenRoomService extends Service {
         }
     }
 
+    public static boolean host(Context c, String roomName, int port, int slots, String nick, String pass) {
+        Intent i = new Intent(c, EdenRoomService.class)
+                .setAction(ACTION_HOST)
+                .putExtra(EXTRA_ROOM_NAME, roomName)
+                .putExtra(EXTRA_PORT, port)
+                .putExtra(EXTRA_SLOTS, slots)
+                .putExtra(EXTRA_NICK, nick)
+                .putExtra(EXTRA_PASS, pass);
+        try {
+            // startService() from foreground activity avoids ForegroundServiceDidNotStartInTimeException on fast stop
+            c.startService(i);
+            return true;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "cannot start EdenRoomService host: " + e);
+            return false;
+        }
+    }
+
     public static void disconnect(Context c) {
         Intent i = new Intent(c, EdenRoomService.class).setAction(ACTION_DISCONNECT);
         try {
             c.startService(i);
         } catch (RuntimeException e) {
-            IO.execute(EdenLobbyNative::disconnect);
+            IO.execute(() -> {
+                EdenLobbyNative.hostStop();
+                EdenLobbyNative.disconnect();
+            });
         }
+    }
+
+    public static boolean kick(String nick) {
+        return hosting && nick != null && !nick.isEmpty() && EdenLobbyNative.hostKick(nick) == 0;
+    }
+
+    public static boolean ban(String nick) {
+        return hosting && nick != null && !nick.isEmpty() && EdenLobbyNative.hostBan(nick) == 0;
+    }
+
+    public static boolean unban(String ipv4) {
+        return hosting && ipv4 != null && !ipv4.isEmpty() && EdenLobbyNative.hostUnban(ipv4) == 0;
+    }
+
+    public static void clearBans() {
+        if (hosting) EdenLobbyNative.hostClearBans();
+    }
+
+    public static String[] banList() {
+        if (!hosting) return new String[0];
+        String[] list = EdenLobbyNative.hostBanList();
+        return list != null ? list : new String[0];
     }
 
     static void clearFailure() {
@@ -163,9 +225,104 @@ public final class EdenRoomService extends Service {
         inited = true;
     }
 
+    private void ensureHostChannel() {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm != null) {
+            nm.createNotificationChannel(new NotificationChannel(HOST_CHANNEL, "Eden Room Hosting", NotificationManager.IMPORTANCE_LOW));
+        }
+    }
+
+    private Notification buildHostNote(String roomName, int count, int slots) {
+        Intent open = new Intent(this, EdenLobbyActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent contentPi = PendingIntent.getActivity(this, 0, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Intent close = new Intent(this, EdenRoomService.class).setAction(ACTION_DISCONNECT);
+        PendingIntent closePi = PendingIntent.getService(this, 1, close,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        String title = roomName != null && !roomName.isEmpty() ? roomName : "Hosting Eden Room";
+        String text = slots > 0 ? "Hosting · " + count + "/" + slots + " players" : "Hosting Eden Room";
+        return new Notification.Builder(this, HOST_CHANNEL)
+                .setSmallIcon(android.R.drawable.stat_sys_upload_done)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(contentPi)
+                .addAction(new Notification.Action.Builder(null, "Close room", closePi).build())
+                .build();
+    }
+
+    private void startHostForeground(String roomName, int count, int slots) {
+        ensureHostChannel();
+        Notification n = buildHostNote(roomName, count, slots);
+        lastNoteKey = (roomName != null ? roomName : "") + "\n" + count + "/" + slots;
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(HOST_NOTE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else {
+                startForeground(HOST_NOTE_ID, n);
+            }
+            fgActive = true;
+        } catch (RuntimeException e) {
+            Log.w(TAG, "host startForeground failed: " + e);
+        }
+    }
+
+    private void updateHostNoteIfChanged(String roomName, int count, int slots) {
+        if (!fgActive) return;
+        String key = (roomName != null ? roomName : "") + "\n" + count + "/" + slots;
+        if (key.equals(lastNoteKey)) return;
+        lastNoteKey = key;
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        try {
+            nm.notify(HOST_NOTE_ID, buildHostNote(roomName, count, slots));
+        } catch (RuntimeException e) {
+            Log.w(TAG, "host notify failed: " + e);
+        }
+    }
+
+    private void stopHostForeground() {
+        lastNoteKey = "";
+        if (!fgActive) return;
+        fgActive = false;
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE);
+        } catch (RuntimeException ignored) {}
+    }
+
+    private void failHost(String errorMsg) {
+        opGen++;
+        hosting = false;
+        pendingConnect = false;
+        activeHost = "";
+        activePort = 0;
+        activePass = "";
+        activePublic = false;
+        EdenRoom.setLiveIpc(this, null);
+        currentRaw = "";
+        currentState = new EdenLobbyState(EdenLobbyState.FAILED, 0, "",
+                errorMsg != null && !errorMsg.isEmpty() ? errorMsg : "Could not start room server.",
+                currentState.version + 1, "", "", "", Collections.emptyList(), Collections.emptyList());
+        dispatchState(currentState, currentRaw, false);
+        stopHostForeground();
+        if (inited) {
+            IO.execute(() -> {
+                EdenLobbyNative.hostStop();
+                EdenLobbyNative.disconnect();
+            });
+        }
+        stopSelf();
+    }
+
     private void stopAll() {
         opGen++;
         pendingConnect = false;
+        boolean wasHosting = hosting;
+        hosting = false;
         activeHost = "";
         activePort = 0;
         activePass = "";
@@ -175,18 +332,24 @@ public final class EdenRoomService extends Service {
         EdenRoom.setLiveIpc(this, null);
         currentRaw = "";
         currentState = EdenLobbyState.off();
-        dispatchState(currentState, currentRaw);
-        if (inited) IO.execute(EdenLobbyNative::disconnect);
+        dispatchState(currentState, currentRaw, false);
+        stopHostForeground();
+        if (inited) {
+            IO.execute(() -> {
+                if (wasHosting) EdenLobbyNative.hostStop();
+                EdenLobbyNative.disconnect();
+            });
+        }
         stopSelf();
     }
 
     private void refreshState() {
-        if (destroyed || pendingConnect) return;
+        if (destroyed || pendingConnect || !currentState.isSessionOpen()) return;
         String raw = inited ? EdenLobbyNative.snapshot() : "";
         EdenLobbyState next = inited ? EdenLobbyState.parse(raw) : EdenLobbyState.off();
         currentRaw = raw;
         currentState = next;
-        if (next.state == EdenLobbyState.CONNECTED && !activeHost.isEmpty()) {
+        if (!hosting && next.state == EdenLobbyState.CONNECTED && !activeHost.isEmpty()) {
             String rn = next.roomName != null ? next.roomName.trim() : "";
             if (!recentWritten || (!rn.isEmpty() && !rn.equals(recentRoomName))) {
                 recentWritten = true;
@@ -196,31 +359,39 @@ public final class EdenRoomService extends Service {
         }
         if (next.isSessionOpen()) {
             EdenRoom.setLiveIpc(this, EdenRoom.ipcSocketName(this));
+            if (hosting && next.state == EdenLobbyState.CONNECTED) {
+                updateHostNoteIfChanged(next.roomName, next.members.size(), next.slots);
+            }
         } else {
+            boolean wasHosting = hosting;
+            hosting = false;
             EdenRoom.setLiveIpc(this, null);
+            stopHostForeground();
+            if (wasHosting && inited) IO.execute(EdenLobbyNative::hostStop);
             if (next.state == EdenLobbyState.OFF || next.state == EdenLobbyState.FAILED) {
                 stopSelf();
             }
         }
-        dispatchState(next, raw);
+        dispatchState(next, raw, hosting);
     }
 
-    private void dispatchState(EdenLobbyState s, String raw) {
+    private void dispatchState(EdenLobbyState s, String raw, boolean isHost) {
         for (Listener l : LISTENERS) l.onLobbyState(s);
         for (int i = gameClients.size() - 1; i >= 0; i--) {
             Messenger c = gameClients.get(i);
-            if (!pushToClient(c, s, raw, watchedClients.contains(c))) {
+            if (!pushToClient(c, s, raw, isHost, watchedClients.contains(c))) {
                 gameClients.remove(i);
                 watchedClients.remove(c);
             }
         }
     }
 
-    private static boolean pushToClient(Messenger client, EdenLobbyState s, String raw, boolean includeSnapshot) {
+    private static boolean pushToClient(Messenger client, EdenLobbyState s, String raw, boolean isHost, boolean includeSnapshot) {
         if (client == null) return false;
         Message m = Message.obtain(null, MSG_STATUS, s.state, s.slots);
         Bundle b = new Bundle();
         b.putString("room", s.roomHudText());
+        b.putBoolean("hosting", isHost);
         if (includeSnapshot) b.putString("snapshot", raw != null ? raw : "");
         m.setData(b);
         try {
@@ -237,7 +408,59 @@ public final class EdenRoomService extends Service {
             stopAll();
             return START_NOT_STICKY;
         }
+        if (ACTION_HOST.equals(action)) {
+            String roomName = i.getStringExtra(EXTRA_ROOM_NAME);
+            int port = i.getIntExtra(EXTRA_PORT, EdenRoomConfig.DEFAULT_PORT);
+            int slots = i.getIntExtra(EXTRA_SLOTS, EdenHostConfig.DEFAULT_SLOTS);
+            String nick = i.getStringExtra(EXTRA_NICK);
+            String pass = i.getStringExtra(EXTRA_PASS);
+            startHostForeground(roomName, 0, slots);
+            ensureNative();
+            final int gen = ++opGen;
+            pendingConnect = true;
+            hosting = true;
+            activeHost = "";
+            activePort = port;
+            activePass = pass != null ? pass : "";
+            activePublic = false;
+            recentWritten = false;
+            recentRoomName = "";
+            String ipc = EdenRoom.ipcSocketName(this);
+            currentRaw = "";
+            currentState = new EdenLobbyState(EdenLobbyState.CONNECTING, slots, roomName != null ? roomName : "", "",
+                    currentState.version + 1, "127.0.0.1:" + port, nick, "", Collections.emptyList(), Collections.emptyList());
+            EdenRoom.setLiveIpc(this, ipc);
+            dispatchState(currentState, currentRaw, true);
+            IO.execute(() -> {
+                String err = EdenLobbyNative.hostStart(roomName, port, slots, pass != null ? pass : "");
+                if (err != null) {
+                    UI.post(() -> {
+                        if (destroyed || gen != opGen) return;
+                        failHost(err);
+                    });
+                    return;
+                }
+                if (destroyed || gen != opGen) {
+                    EdenLobbyNative.hostStop();
+                    return;
+                }
+                int r = EdenLobbyNative.connect("127.0.0.1", port, nick, pass, ipc);
+                if (r != 0) EdenLobbyNative.hostStop();
+                UI.post(() -> {
+                    if (destroyed || gen != opGen) return;
+                    if (r != 0) failHost("Could not join local host room.");
+                    else {
+                        pendingConnect = false;
+                        refreshState();
+                    }
+                });
+            });
+            return START_NOT_STICKY;
+        }
         if (ACTION_CONNECT.equals(action)) {
+            boolean wasHosting = hosting;
+            hosting = false;
+            stopHostForeground();
             ensureNative();
             final int gen = ++opGen;
             pendingConnect = true;
@@ -256,8 +479,9 @@ public final class EdenRoomService extends Service {
             currentState = new EdenLobbyState(EdenLobbyState.CONNECTING, 0, "", "", currentState.version + 1,
                     host + ":" + port, nick, "", Collections.emptyList(), Collections.emptyList());
             EdenRoom.setLiveIpc(this, ipc);
-            dispatchState(currentState, currentRaw);
+            dispatchState(currentState, currentRaw, false);
             IO.execute(() -> {
+                if (wasHosting) EdenLobbyNative.hostStop();
                 int r = EdenLobbyNative.connect(host, port, nick, pass, ipc);
                 UI.post(() -> {
                     if (destroyed || gen != opGen) return;
@@ -282,16 +506,35 @@ public final class EdenRoomService extends Service {
     }
 
     @Override public void onTaskRemoved(Intent rootIntent) {
-        stopAll();
+        opGen++;
+        pendingConnect = false;
+        boolean wasHosting = hosting;
+        hosting = false;
+        EdenRoom.setLiveIpc(this, null);
+        currentRaw = "";
+        currentState = EdenLobbyState.off();
+        dispatchState(currentState, currentRaw, false);
+        // Sync hostStop() (locked by g_host_mu) flushes CE_ID_CLOSE_ROOM before kill; disconnect() stays on IO.
+        if (inited) {
+            if (wasHosting) EdenLobbyNative.hostStop();
+            IO.execute(EdenLobbyNative::disconnect);
+        }
+        stopHostForeground();
+        stopSelf();
         super.onTaskRemoved(rootIntent);
     }
 
     @Override public void onDestroy() {
         destroyed = true;
+        hosting = false;
         EdenRoom.setLiveIpc(this, null);
+        stopHostForeground();
         if (inited && currentState.isSessionOpen()) {
             currentState = EdenLobbyState.off();
-            IO.execute(EdenLobbyNative::disconnect);
+            IO.execute(() -> {
+                EdenLobbyNative.hostStop();
+                EdenLobbyNative.disconnect();
+            });
         }
         super.onDestroy();
     }

@@ -133,10 +133,11 @@ public final class EdenRoomTab extends LinearLayout implements EdenRoomService.L
         last = s;
 
         String title = !s.roomName.isEmpty() ? s.roomName : !s.address.isEmpty() ? s.address : "Room";
+        boolean isHost = overlay != null && overlay.isHosting();
         if (s.state == EdenLobbyState.CONNECTED) {
             String count = s.slots > 0 ? s.members.size() + "/" + s.slots : String.valueOf(s.members.size());
-            roomTitle.setText(title + " (" + count + ")");
-            roomSub.setText("Connected");
+            roomTitle.setText(isHost ? title : title + " (" + count + ")");
+            roomSub.setText(isHost ? "Hosting \u00b7 " + count : "Connected");
             roomSub.setTextColor(Look.QUIET);
         } else if (s.state == EdenLobbyState.CONNECTING) {
             roomTitle.setText(title);
@@ -232,10 +233,12 @@ public final class EdenRoomTab extends LinearLayout implements EdenRoomService.L
     }
 
     private void confirmDisconnect() {
+        boolean isHost = overlay != null && overlay.isHosting();
         new Sheet(getContext())
-                .setTitle("Disconnect from room?")
-                .setMessage("Your multiplayer connection in this game will end.")
-                .setPositiveButton("Disconnect", (d, w) -> {
+                .setTitle(isHost ? "Close room?" : "Disconnect from room?")
+                .setMessage(isHost ? "All connected players will be disconnected."
+                        : "Your multiplayer connection in this game will end.")
+                .setPositiveButton(isHost ? "Close room" : "Disconnect", (d, w) -> {
                     if (overlay != null) overlay.disconnect();
                 })
                 .setNegativeButton("Cancel", null)

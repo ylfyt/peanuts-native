@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Peanuts Native contributors
 // Standalone test of engine/peanuts/coop_eden: codec, zstd frames, loopback room (host + join), LDN, virtual UDP, unrestricted IPs (Tailscale/WAN), and domain parsing.
-#include "../coop_eden.h"
+#include "../eden_host.h"
 #include <errno.h>
 #include <netinet/in.h>
 #include <stdio.h>
@@ -36,18 +36,11 @@ static coop_eden_hooks hooks(const char *tag) { coop_eden_hooks h = {(void *)tag
 static void msleep(int ms) { h_sleep(NULL, (int64_t)ms * 1000000); }
 static uint64_t now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000; }
 
+static eden_host *g_srv;
 static coop_eden_node *g_host, *g_guest;
 static uint16_t g_port;
 static const uint64_t LCID = 0x0100000000001234ull;
 
-static uint16_t free_udp_port(void) {
-    int s = socket(AF_INET, SOCK_DGRAM, 0);
-    struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    if (s < 0 || bind(s, (struct sockaddr *)&a, sizeof a)) { perror("free_udp_port"); exit(2); }
-    socklen_t l = sizeof a; getsockname(s, (struct sockaddr *)&a, &l);
-    close(s);
-    return ntohs(a.sin_port);
-}
 static int wait_ip(coop_eden_node *n, int ms, uint32_t *ip) {
     uint64_t t0 = now_ms();
     while (now_ms() - t0 < (uint64_t)ms) {
@@ -120,10 +113,15 @@ static void t_zstd(void) {
 }
 
 static void t_room(void) {
-    g_port = free_udp_port();
+    char err[128] = {0};
+    g_srv = eden_host_create("HostNode's room", 0, 16, "", err, sizeof err);
+    CHECK(g_srv != NULL);
+    if (!g_srv) return;
+    g_port = eden_host_port(g_srv);
+    CHECK(g_port > 0);
     char v[128];
     coop_eden_hooks hh = hooks("host"), hg = hooks("guest");
-    snprintf(v, sizeof v, "host:%u", g_port);
+    snprintf(v, sizeof v, "127.0.0.1:%u", g_port);
     setenv("DM_EDEN_ROOM", v, 1); setenv("DM_EDEN_NICK", "HostNode", 1); unsetenv("DM_EDEN_PASS");
     g_host = coop_eden_env_node(&hh);
     CHECK(g_host != NULL);
@@ -285,6 +283,7 @@ int main(void) {
     run_case("virtual_udp", t_udp);
     coop_eden_destroy(g_guest);
     coop_eden_destroy(g_host);
+    eden_host_destroy(g_srv);
     fprintf(stderr, "%s: %d of %d cases passed\n", g_total_fail ? "FAILED" : "OK", g_cases - g_total_fail, g_cases);
     return g_total_fail ? 1 : 0;
 }

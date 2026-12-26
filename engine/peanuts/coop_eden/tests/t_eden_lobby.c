@@ -2,6 +2,7 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
+#include "../eden_host.h"
 #include "../eden_lobby.h"
 #include "../coop_eden_api.h"
 #include <assert.h>
@@ -25,12 +26,6 @@ static void on_cb(void *u, uint64_t ver) {
     atomic_fetch_add(&g_cb_count, 1);
 }
 
-static uint16_t pick_port(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    return (uint16_t)(30000 + ((ts.tv_nsec ^ (long)getpid()) % 20000));
-}
-
 typedef struct {
     uint16_t port;
     uint64_t gen;
@@ -44,15 +39,18 @@ static void *ping_worker(void *arg) {
 }
 
 int main(void) {
-    uint16_t port = pick_port();
-    char host_spec[64], join_spec[64], ipc_name[64], ipc_env[80];
-    snprintf(host_spec, sizeof host_spec, "host:%u", port);
+    char err[128] = {0};
+    eden_host *srv = eden_host_create("LobbyHost's room", 0, 8, "secretpw", err, sizeof err);
+    assert(srv != NULL);
+    uint16_t port = eden_host_port(srv);
+    assert(port > 0);
+    char join_spec[64], ipc_name[64], ipc_env[80];
     snprintf(join_spec, sizeof join_spec, "127.0.0.1:%u", port);
     snprintf(ipc_name, sizeof ipc_name, "peanuts-eden-test-%ld", (long)getpid());
     snprintf(ipc_env, sizeof ipc_env, "ipc:%s", ipc_name);
 
-    // 1. Start test server host via existing coop_eden_env_node
-    setenv("DM_EDEN_ROOM", host_spec, 1);
+    // 1. Start host client joining the standalone eden_host server over loopback
+    setenv("DM_EDEN_ROOM", join_spec, 1);
     setenv("DM_EDEN_NICK", "LobbyHost", 1);
     setenv("DM_EDEN_PASS", "secretpw", 1);
     coop_eden_hooks hh = {0};
@@ -231,6 +229,7 @@ int main(void) {
     free(snap);
     eden_lobby_destroy(l);
     coop_eden_destroy(host);
+    eden_host_destroy(srv);
     printf("OK: t_eden_lobby all assertions passed (ping=%dms, cancel=%llums)\n", prtt, (unsigned long long)celapsed);
     return 0;
 }

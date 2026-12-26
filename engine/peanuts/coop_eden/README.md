@@ -15,7 +15,7 @@ Peanuts Local (`DM_COOP` and `engine/peanuts/coop`) is left untouched. Nothing h
 | `DM_EDEN_PASS` | Optional room password (`nxlaunch.c` redacts it from run logs as `(hidden)`) |
 | `DM_UID` | Player UID hex passed through `hle_coop.c` so multiple Peanuts devices in one room do not share the first-user constant UID |
 
-Host mode (`tests/eden_server.c`) is compiled only with `-DCOOP_EDEN_TEST_SERVER=1` for self-contained `t_coop_eden.c` loopback tests and is not linked into `libnxhost.so` in v1.
+Host mode (`eden_host.{h,c}`) is linked into `libnxeden.so` only (never into `libnxhost.so`) and runs inside `EdenRoomService` on Android using loopback self-join (`127.0.0.1:<port>`).
 
 ## Launcher
 
@@ -32,4 +32,5 @@ Eden's room protocol transmits room traffic and game datagrams unencrypted over 
 
 ## Tests
 
-- `engine/peanuts/coop_eden/tests/t_coop_eden.c` (with `tests/eden_server.c`): codec, zstd frames, loopback room + LDN + virtual UDP, hostname resolution, and IP/port validation.
+- `engine/peanuts/coop_eden/tests/t_eden_host.c`: validation, host-slot reservation, malformed packet guards, kick/ban/unban by transport IP, self-kick/ban guard, and `CE_ID_CLOSE_ROOM` skipping loopback.
+- `engine/peanuts/coop_eden/tests/t_coop_eden.c` (with `eden_host.c`): codec, zstd frames, loopback room + LDN + virtual UDP, hostname resolution, and IP/port validation.

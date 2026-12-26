@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />   <!-- the game hold (dev.peanuts.GameHold) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />   <!-- hosting an Eden Room (dev.peanuts.eden.EdenRoomService) -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />   <!-- Overnight's alarm at the night's start (dev.peanuts.build.BuildService.nightAlarm); Android 14+ asks the player (LibrarySettings) -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <!-- Internet: the launcher's driver download (DriverFetch), on the user's tap, and the release app's update check (Updater) -->
@@ -40,7 +41,9 @@
         <service android:name="dev.peanuts.app.SiteUpload" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />   <!-- the only sender of reports to peanuts-native.dev (BuildConfig.NX_SITE_LINK; its outbox in files/site) -->
         <service android:name="dev.peanuts.app.SiteReports" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />   <!-- Report updates: the daily check of My reports (BuildConfig.NX_SITE_LINK, off until the player turns it on) -->
         <service android:name="dev.peanuts.GameHold" android:exported="false" android:process=":game" android:foregroundServiceType="mediaPlayback" />   <!-- keeps the game's process in the foreground group while the Thor's lid is closed -->
-        <service android:name="dev.peanuts.eden.EdenRoomService" android:exported="false" android:stopWithTask="true" />   <!-- Eden Room lobby + AF_UNIX relay (stops when app is closed) -->
+        <service android:name="dev.peanuts.eden.EdenRoomService" android:exported="false" android:stopWithTask="true" android:foregroundServiceType="specialUse">   <!-- Eden Room lobby + AF_UNIX relay + optional host server (stops when app is closed) -->
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Private LAN and VPN multiplayer room hosting server kept alive while sharing the room address or playing." />
+        </service>
         <activity
             android:name="dev.peanuts.eden.EdenLobbyActivity"
             android:label="Eden Room"

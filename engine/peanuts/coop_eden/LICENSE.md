@@ -16,7 +16,7 @@ MIT license permits the combination; its notice is in `third_party/enet/LICENSE`
 |---|---|
 | `eden_wire.c` | `network/packet.cpp`, the message formats of `network/room.cpp` and `room_member.cpp`; the zstd frames of proxy payloads (Eden compresses them; this writes stored blocks) |
 | `eden_room.c` | `network/room_member.cpp`: the client (joining, the member list, the fake address) |
-| `eden_server.c` | `network/room.cpp`: the room (nicknames, password, address assignment, relaying) |
+| `eden_host.c` | `network/room.cpp`: the room (nicknames, password, address assignment, moderation, relaying) |
 | `coop_ldn.c` | `core/hle/service/ldn/lan_discovery.cpp`, `ldn_types.h`: the access point and station logic |
 | `coop_vnet.c` | `core/internal_network/socket_proxy.cpp`: the datagram sockets and the proxy packets |
 | `coop_eden_api.h`, `coop_eden.h` | the headers of those, and this project's interface to the host (`engine/host/hle_coop.c`) |

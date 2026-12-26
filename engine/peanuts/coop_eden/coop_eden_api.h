@@ -29,7 +29,7 @@ typedef struct coop_eden_hooks {
     void (*game)(void *u, char *name, size_t n, uint64_t *title_id, char *version, size_t vn);
 } coop_eden_hooks;
 
-// DM_EDEN_ROOM = [join:]<IPv4|domain>[:port] (port 24872 default; in COOP_EDEN_TEST_SERVER builds also host[:port]); DM_EDEN_NICK, DM_EDEN_PASS.
+// DM_EDEN_ROOM = [join:]<IPv4|domain>[:port] (port 24872 default; or ipc:<socket>); DM_EDEN_NICK, DM_EDEN_PASS.
 // Accepts any unicast IPv4 (LAN, Tailscale 100.*, VPN, public IP) and DNS domain names. NULL when DM_EDEN_ROOM is unset, empty, "off", "0", or invalid.
 coop_eden_node *coop_eden_env_node(const coop_eden_hooks *h);
 void coop_eden_destroy(coop_eden_node *n);

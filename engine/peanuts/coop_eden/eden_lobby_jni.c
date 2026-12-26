@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Peanuts Native contributors
 // JNI bridge for dev.peanuts.eden.EdenRoomService (libnxeden.so).
+#include "eden_host.h"
 #include "eden_lobby.h"
 #include "../peanuts_local.h"
 #include <jni.h>
@@ -10,7 +11,9 @@
 
 static JavaVM *g_vm;
 static pthread_mutex_t g_jni_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_host_mu = PTHREAD_MUTEX_INITIALIZER;
 static eden_lobby *g_lobby;
+static eden_host *g_host;
 static jobject g_cb_obj;
 static jmethodID g_cb_mid;
 
@@ -179,4 +182,94 @@ JNIEXPORT jstring JNICALL Java_dev_peanuts_eden_EdenLobbyNative_snapshot(JNIEnv 
     free(out);
     free(s);
     return js;
+}
+
+JNIEXPORT jstring JNICALL Java_dev_peanuts_eden_EdenLobbyNative_hostStart(
+        JNIEnv *env, jclass cls, jstring jname, jint port, jint slots, jstring jpass) {
+    (void)cls;
+    if (port < 1 || port > 65535) return (*env)->NewStringUTF(env, "Port must be between 1 and 65535.");
+    const char *name = jname ? (*env)->GetStringUTFChars(env, jname, NULL) : "";
+    const char *pass = jpass ? (*env)->GetStringUTFChars(env, jpass, NULL) : "";
+    char err[160] = {0};
+
+    pthread_mutex_lock(&g_host_mu);
+    if (g_host) { eden_host_destroy(g_host); g_host = NULL; }
+    g_host = eden_host_create(name, (uint16_t)port, (int)slots, pass, err, sizeof err);
+    int ok = g_host != NULL;
+    pthread_mutex_unlock(&g_host_mu);
+
+    if (jname && name) (*env)->ReleaseStringUTFChars(env, jname, name);
+    if (jpass && pass) (*env)->ReleaseStringUTFChars(env, jpass, pass);
+    return ok ? NULL : (*env)->NewStringUTF(env, err[0] ? err : "Could not start room server.");
+}
+
+JNIEXPORT void JNICALL Java_dev_peanuts_eden_EdenLobbyNative_hostStop(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    pthread_mutex_lock(&g_host_mu);
+    eden_host *old = g_host;
+    g_host = NULL;
+    pthread_mutex_unlock(&g_host_mu);
+    if (old) eden_host_destroy(old);
+}
+
+JNIEXPORT jint JNICALL Java_dev_peanuts_eden_EdenLobbyNative_hostKick(JNIEnv *env, jclass cls, jstring jnick) {
+    (void)cls;
+    if (!jnick) return -1;
+    const char *nick = (*env)->GetStringUTFChars(env, jnick, NULL);
+    pthread_mutex_lock(&g_host_mu);
+    int r = (g_host && nick) ? eden_host_kick(g_host, nick) : -1;
+    pthread_mutex_unlock(&g_host_mu);
+    if (nick) (*env)->ReleaseStringUTFChars(env, jnick, nick);
+    return r;
+}
+
+JNIEXPORT jint JNICALL Java_dev_peanuts_eden_EdenLobbyNative_hostBan(JNIEnv *env, jclass cls, jstring jnick) {
+    (void)cls;
+    if (!jnick) return -1;
+    const char *nick = (*env)->GetStringUTFChars(env, jnick, NULL);
+    pthread_mutex_lock(&g_host_mu);
+    int r = (g_host && nick) ? eden_host_ban(g_host, nick) : -1;
+    pthread_mutex_unlock(&g_host_mu);
+    if (nick) (*env)->ReleaseStringUTFChars(env, jnick, nick);
+    return r;
+}
+
+JNIEXPORT jint JNICALL Java_dev_peanuts_eden_EdenLobbyNative_hostUnban(JNIEnv *env, jclass cls, jstring jip) {
+    (void)cls;
+    if (!jip) return -1;
+    const char *ip = (*env)->GetStringUTFChars(env, jip, NULL);
+    pthread_mutex_lock(&g_host_mu);
+    int r = (g_host && ip) ? eden_host_unban(g_host, ip) : -1;
+    pthread_mutex_unlock(&g_host_mu);
+    if (ip) (*env)->ReleaseStringUTFChars(env, jip, ip);
+    return r;
+}
+
+JNIEXPORT void JNICALL Java_dev_peanuts_eden_EdenLobbyNative_hostClearBans(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls;
+    pthread_mutex_lock(&g_host_mu);
+    if (g_host) eden_host_clear_bans(g_host);
+    pthread_mutex_unlock(&g_host_mu);
+}
+
+JNIEXPORT jobjectArray JNICALL Java_dev_peanuts_eden_EdenLobbyNative_hostBanList(JNIEnv *env, jclass cls) {
+    (void)cls;
+    char ips[EDEN_HOST_MAX_BANS][16];
+    pthread_mutex_lock(&g_host_mu);
+    int n = g_host ? eden_host_ban_list(g_host, ips, EDEN_HOST_MAX_BANS) : 0;
+    pthread_mutex_unlock(&g_host_mu);
+    jclass sc = (*env)->FindClass(env, "java/lang/String");
+    if (!sc) return NULL;
+    jobjectArray arr = (*env)->NewObjectArray(env, n, sc, NULL);
+    if (arr) {
+        for (int i = 0; i < n; i++) {
+            jstring s = (*env)->NewStringUTF(env, ips[i]);
+            if (s) {
+                (*env)->SetObjectArrayElement(env, arr, i, s);
+                (*env)->DeleteLocalRef(env, s);
+            }
+        }
+    }
+    (*env)->DeleteLocalRef(env, sc);
+    return arr;
 }

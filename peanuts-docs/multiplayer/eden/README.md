@@ -36,12 +36,12 @@ GameActivity (:game process)
 | Area | Files |
 |---|---|
 | Native client & LDN/UDP | `engine/peanuts/coop_eden/{coop_eden_api.h,coop_eden.h,coop_ldn.c,coop_vnet.c,eden_room.c,eden_wire.c}` |
-| Persistent lobby & JNI (`libnxeden.so`) | `engine/peanuts/coop_eden/{eden_lobby.h,eden_lobby.c,eden_lobby_jni.c}` |
+| Persistent lobby, host server & JNI (`libnxeden.so`) | `engine/peanuts/coop_eden/{eden_host.h,eden_host.c,eden_lobby.h,eden_lobby.c,eden_lobby_jni.c}` |
 | Host dispatch (side-by-side with Local) | `engine/host/hle_coop.{h,c}`, `engine/host/hle_net.c`, `engine/host/hle_offline.c`, `engine/peanuts/peanuts_local.c` |
 | Vendored ENet | `third_party/enet/` (listed in `third_party/README.md` and `app/NOTICE.md`) |
 | Android launcher, service & UI | `app/src/main/java/dev/peanuts/eden/*` (`EdenRoom`, `EdenRoomConfig`, `EdenRoomService`, `EdenLobbyActivity`, `EdenLobbyState`, `EdenLobbyNative`, `EdenInGameOverlay`, `EdenRoomTab`, `EdenPublicRoom`, `EdenPublicLobbyFetch`, `EdenRecentRooms`) |
 | Launcher / overlay / menu hooks | `dev.peanuts.play.PlayMode`, `MainActivity`, `GameActivity`, `ModsPanel`, `BottomPanel`, `GamePage`, `Hud`, `HudSettings`, `IconSpan`, `Overlay`, `nxlaunch.c` |
-| Tests | `tests/test_eden.py`, `app/src/jvmtest/java/dev/peanuts/eden/*`, `engine/host/tests/t_eden_dispatch.c`, `engine/peanuts/coop_eden/tests/{t_coop_eden.c,t_eden_lobby.c,eden_server.c}` |
+| Tests | `tests/test_eden.py`, `app/src/jvmtest/java/dev/peanuts/eden/*`, `engine/host/tests/t_eden_dispatch.c`, `engine/peanuts/coop_eden/tests/{t_eden_host.c,t_coop_eden.c,t_eden_lobby.c}` |
 
 ## Contracts
 
@@ -56,7 +56,7 @@ GameActivity (:game process)
    - Lobby fetch is strictly on-demand, `https://` only, `1 MB` response cap, max 3 redirects, parsed defensively via `dev.peanuts.ctl.Json`.
    - Pre-join ENet ping (`eden_lobby_ping`) uses an isolated ephemeral `ENetHost`, disconnects immediately on `ENET_EVENT_TYPE_CONNECT` without sending `CE_ID_JOIN_REQUEST` (zero join/leave chat spam; works on locked rooms), and cancels cleanly via atomic `PING_GEN`.
 5. **Minimal overlay preset:** `Hud.java` hides `"Room"` when the overlay preset is `"minimal"`.
-6. **Build flags:** `NX_COOP_EDEN` defaults to `ON` in `app/host/CMakeLists.txt`. `tests/eden_server.c` is test-only (`-DCOOP_EDEN_TEST_SERVER=1`) and is not linked into `libnxhost.so`.
+6. **Build flags:** `NX_COOP_EDEN` defaults to `ON` in `app/host/CMakeLists.txt`. `eden_host.c` is linked into `libnxeden.so` only (never into `libnxhost.so`).
 
 ## Verification
 

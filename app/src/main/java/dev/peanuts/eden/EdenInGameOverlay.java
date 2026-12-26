@@ -36,6 +36,7 @@ public final class EdenInGameOverlay {
     private boolean bound;
     private Messenger service;
     private volatile EdenLobbyState lobbyState = EdenLobbyState.off();
+    private volatile boolean hosting;
     private final CopyOnWriteArraySet<EdenRoomService.Listener> listeners = new CopyOnWriteArraySet<>();
 
     private final Messenger clientMessenger = new Messenger(new Handler(Looper.getMainLooper()) {
@@ -43,11 +44,13 @@ public final class EdenInGameOverlay {
             if (msg.what == EdenRoomService.MSG_STATUS) {
                 Bundle b = msg.getData();
                 String text = b != null ? b.getString("room", "offline") : "offline";
+                hosting = b != null && b.getBoolean("hosting", false);
                 updateHud(msg.arg1, text);
                 if (b != null && b.containsKey("snapshot")) {
                     lobbyState = EdenLobbyState.parse(b.getString("snapshot"));
                     for (EdenRoomService.Listener l : listeners) l.onLobbyState(lobbyState);
                 } else if (msg.arg1 == EdenLobbyState.OFF) {
+                    hosting = false;
                     lobbyState = EdenLobbyState.off();
                     for (EdenRoomService.Listener l : listeners) l.onLobbyState(lobbyState);
                 }
@@ -68,6 +71,7 @@ public final class EdenInGameOverlay {
 
         @Override public void onServiceDisconnected(ComponentName name) {
             service = null;
+            hosting = false;
             lobbyState = EdenLobbyState.off();
             updateHud(EdenLobbyState.OFF, "offline");
             for (EdenRoomService.Listener l : listeners) l.onLobbyState(lobbyState);
@@ -101,6 +105,10 @@ public final class EdenInGameOverlay {
 
     public EdenLobbyState state() {
         return lobbyState;
+    }
+
+    public boolean isHosting() {
+        return hosting;
     }
 
     public void addListener(EdenRoomService.Listener l) {

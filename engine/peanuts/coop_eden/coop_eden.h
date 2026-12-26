@@ -154,7 +154,7 @@ struct coop_eden_node {
     coop_eden_hooks h;
     pthread_mutex_t mu;
     int fire;
-    int hosting; char server[256]; char ipc[108]; uint16_t port; char nick[24]; char pass[64]; char room_name[64]; int slots;
+    char server[256]; char ipc[108]; uint16_t port; char nick[24]; char pass[64];
     char game_name[128]; uint64_t title_id; char game_version[32];
     atomic_int room; uint8_t fake_ip[4]; uint8_t members[CE_ROOM_MAX][4]; int nmembers; int members_truncated; char error[128];
     ce_ldn ldn;
@@ -175,9 +175,3 @@ void ce_ldn_on_members(coop_eden_node *n);
 void ce_ldn_on_room_lost(coop_eden_node *n);
 void ce_vnet_on_proxy(coop_eden_node *n, const ce_proxy *p);
 void ce_vnet_reset(coop_eden_node *n);
-
-#ifdef COOP_EDEN_TEST_SERVER
-void *ce_srv_create(coop_eden_node *n, uint16_t port);
-void ce_srv_service(void *s);
-void ce_srv_destroy(void *s);
-#endif
