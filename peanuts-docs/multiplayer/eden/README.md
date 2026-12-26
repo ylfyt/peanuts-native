@@ -20,14 +20,14 @@ GameActivity (:game process)
 ```
 
 - **Persistent session:** `EdenRoomService` holds the single ENet room connection across game launch and exit. Exiting a game detaches the `:game` bridge without dropping the room; closing the app tears down the service.
-- **Room codes & invite links (`EdenRoomCode`):** Case-insensitive Crockford Base32 (`O -> 0`, `I/L -> 1`, no symbols; leading `I`/`L`/`O` rejected so words never decode as IPs): **7 chars** (`XXXX-XXX`) encode any usable IPv4 on default port `24872`, and **10 chars** (`XXXXX-XXXXX`) encode IPv4 + custom port `1..65535`. Invite links use `peanuts-eden://join/<CODE>` for IPv4 or `peanuts-eden://join?h=<host>&p=<port>` for dotted domains (never include passwords).
+- **Room codes (`EdenRoomCode`):** Case-insensitive Crockford Base32 (`O -> 0`, `I/L -> 1`, no symbols; leading `I`/`L`/`O` rejected so words never decode as IPs): **7 chars** (`XXXX-XXX`) encode any usable IPv4 on default port `24872`, and **10 chars** (`XXXXX-XXXXX`) encode IPv4 + custom port `1..65535`.
 
 ## Screens
 
 | Screen | Entry / Host | What it shows |
 |---|---|---|
 | **Library button** | `MainActivity` (`EdenRoom.headerButton`) | Opens `EdenLobbyActivity` and shows a live status badge (`2/8`, `…`, `!`) while connected |
-| **Hub** | `EdenLobbyActivity` | Responsive dashboard (max `760 dp` on tablets) with header shared Username pill (`Edit Username` sheet), **Browse Public**, **Direct Connect** (OTP-style 7/10-char Crockford Base32 room code or Host & Port mode with saved mode toggle, strict 1-tap `Paste`, `peanuts-eden://join` deep links via `${applicationId}.EdenJoin`, Ping, inline loading/error), **Host a Room** (private Wi-Fi/VPN host with optional port defaulting to `24872`, max players, optional password), **Pinned rooms** (separate card above Recents, cap 40, left star toggle, hidden Remove, **Reorder** / **Done** Up/Down mode), and **Recent rooms** (`files/eden/recents.txt`, cap 10, `isPublic` chip, 1-tap rejoin, Edit, Remove) |
+| **Hub** | `EdenLobbyActivity` | Responsive dashboard (max `760 dp` on tablets) with header shared Username pill (`Edit Username` sheet), **Browse Public**, **Direct Connect** (OTP-style 7/10-char Crockford Base32 room code or Host & Port mode with saved mode toggle, strict 1-tap `Paste` supporting multi-line Share text, Ping, inline loading/error), **Host a Room** (private Wi-Fi/VPN host with optional port defaulting to `24872`, max players, optional password), **Pinned rooms** (separate card above Recents, cap 40, left star toggle, hidden Remove, **Reorder** / **Done** Up/Down mode), and **Recent rooms** (`files/eden/recents.txt`, cap 10, `isPublic` chip, 1-tap rejoin, Edit, Remove) |
 | **Public rooms** | `EdenLobbyActivity` | On-demand full-height list from an editable `https://` lobby URL (default `https://api.ynet-fun.xyz/lobby`), search with fixed-width room counter badge, Refresh icon button, `Open` (default on) / `Not full` / `My games` filters (unions Home's scanned library + `Game.load` persisted titles and includes `"Any game"` rooms), 4-mode `Sort` sheet (`Most players`, `Least players`, `A-Z`, `Z-A`, persisted in prefs), session cache, and confirm modal (2-line collapsible `Playing now` game list, Username, conditional Password, bottom-left `Ping` button, inline Connect loading) |
 | **Lobby** | `EdenLobbyActivity` | Room name, compact status chip (`2/8 · 42 ms` live guest ping or `2/8 online` before first sample; `Host · 1/8` while hosting), top-right **Share** sheet while hosting (Room code, `IP:Port`, Android Share without password), 1-tap `ic_close` Disconnect, live Players list (`Game (X.Y.Z)`, plus Kick/Ban/Unban moderation for hosts), and live Chat (`[HH:mm]`) with Send bar; Back returns to Library while staying connected |
 | **In-game** | `GameActivity` | Built-in Overlay `"Room"` item (`IconSpan.ROOM`, live guest ping `3/8 · 42ms` hidden for host) and SidePanel `Players` tab with `[ Local | Room ]` sub-tab (`EdenRoomTab`: `Connected · 42 ms` live guest ping, Players, Chat, Send, Disconnect) |
@@ -51,7 +51,7 @@ GameActivity (:game process)
 3. **Privacy & security:**
    - `app/src/main/cpp/nxlaunch.c` redacts `DM_EDEN_PASS` from run logs as `(hidden)`.
    - `app/src/main/res/xml/data_extraction_rules.xml` excludes `<exclude domain="file" path="eden" />` from both `<cloud-backup>` and `<device-transfer>`.
-   - `EdenLobbyActivity` stays `exported="false"` (`launchMode="singleTask"`); only `${applicationId}.EdenJoin` is exported for `peanuts-eden://join` invite links, which never include passwords.
+   - `EdenLobbyActivity` stays `exported="false"` (`launchMode="singleTask"`).
    - The `AF_UNIX` bridge verifies peer UID via `SO_PEERCRED`.
    - Eden's UDP protocol is unencrypted; users are warned not to reuse passwords.
 4. **Public lobby & ping safety:**
@@ -84,5 +84,8 @@ GameActivity (:game process)
 
 ## TODO
 
-- [ ] **QoL, Reliability & Native Tests:** In-game 1-tap `Reconnect`, remaining native C tests in `tests/test_eden.py`, and optional LAN mDNS discovery (`_peanuts-eden._udp`). See [qol-plan.md](qol-plan.md).
-- [ ] **GitHub Actions APK Release:** Add `.github/workflows/build-eden.yml` on `peanuts-eden` (`workflow_dispatch` + `v*-eden.*` tags) to build the real-engine signed APK (`packer/android/build.sh` stage cached on `ubuntu-24.04` with `zsh`, .NET 10 SDK, NDK, Rust, and `fontTools`; signing via `NX_SIGN_STORE` / `NX_SIGN_ALIAS` / `NX_SIGN_PASS` secrets; `-PnxApp=peanuts -PnxRelease=true -PnxAppId=eden -PnxLabel="Peanuts Eden"`; `check-min-api.py`, `test_android_api31.py`, `check-apk-holes.py`).
+- [ ] **E1** In-Game 1-Tap Reconnect ([plan](plans/E1-ingame-reconnect.md))
+- [ ] **E2** Native C Tests in `tests/test_eden.py` ([plan](plans/E2-native-tests.md))
+- [ ] **E3** LAN mDNS Discovery (`_peanuts-eden._udp`, optional) ([plan](plans/E3-lan-mdns.md))
+- [ ] **E4** GitHub Actions APK Release ([plan](plans/E4-release-ci.md))
+- [x] **E5** Drop `peanuts-eden://join` Invite Links ([plan](plans/E5-drop-invite-links.md))

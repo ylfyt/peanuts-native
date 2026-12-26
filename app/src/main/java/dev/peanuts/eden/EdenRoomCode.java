@@ -1,12 +1,10 @@
 package dev.peanuts.eden;
 
-import java.io.ByteArrayOutputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 
 /**
- * Pure-Java Crockford Base32 room code encoder/decoder, {@code peanuts-eden://join} invite link parser,
- * strict clipboard paste extractor, and shared Direct Connect resolver (JVM-testable).
+ * Pure-Java Crockford Base32 room code encoder/decoder, strict clipboard paste extractor
+ * (single values and multi-line Share text), and shared Direct Connect resolver (JVM-testable).
  *
  * <ul>
  *   <li><b>7 chars</b> for default port {@code 24872}: 32-bit IPv4 in 35 bits (top 3 bits zero; first char {@code 0-3}).</li>
@@ -19,7 +17,6 @@ public final class EdenRoomCode {
     public static final int DEFAULT_PORT = EdenRoomConfig.DEFAULT_PORT;
     public static final int MAX_INPUT_CHARS = 1024;
     static final String B32 = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-    private static final String LINK_PREFIX = "peanuts-eden://join";
 
     public static final class Endpoint {
         public final String host;
@@ -112,84 +109,67 @@ public final class EdenRoomCode {
         return new Endpoint(formatIpv4(ip), port, true);
     }
 
-    /** Builds a password-free {@code peanuts-eden://join} invite link for a usable IPv4 or dotted domain, or null. */
-    public static String inviteLink(String host, int port) {
-        if (host == null || port < 1 || port > 65535) return null;
-        String code = encode(host, port);
-        if (code != null) return LINK_PREFIX + "/" + code;
-        String h = EdenRoomConfig.cleanHost(host);
-        if (h.indexOf('.') >= 0 && EdenRoomConfig.hostError(h) == null) {
-            return LINK_PREFIX + "?h=" + h + "&p=" + port;
-        }
-        return null;
-    }
-
-    /** Strictly parses {@code peanuts-eden://join/<CODE>} or {@code peanuts-eden://join?h=<host>&p=<port>}. */
-    public static Endpoint parseInviteLink(String raw) {
-        if (raw == null || raw.length() > MAX_INPUT_CHARS) return null;
-        String s = trimTrailingPunct(raw.trim());
-        if (s.length() < LINK_PREFIX.length() || !hasPrefixIgnoreCase(s, LINK_PREFIX)) return null;
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c <= ' ' || c == 0x7F) return null;
-        }
-        String rest = s.substring(LINK_PREFIX.length());
-        int hash = rest.indexOf('#');
-        if (hash >= 0) rest = rest.substring(0, hash);
-        if (rest.isEmpty() || "/".equals(rest)) return null;
-        if (rest.charAt(0) == '/' && rest.indexOf('?') < 0) {
-            String path = rest.substring(1);
-            if (path.endsWith("/")) path = path.substring(0, path.length() - 1);
-            if (path.isEmpty() || path.indexOf('/') >= 0) return null;
-            return decode(path);
-        }
-        String query;
-        if (rest.charAt(0) == '?') {
-            query = rest.substring(1);
-        } else if (rest.startsWith("/?")) {
-            query = rest.substring(2);
-        } else {
-            return null;
-        }
-        return parseInviteQuery(query);
-    }
-
     /**
-     * Strict clipboard parser: extracts an embedded {@code peanuts-eden://join} link from share text,
-     * or matches a trimmed 7/10-char room code, {@code ip:port}/{@code domain:port}, or dotted host/IP.
+     * Strict clipboard parser: matches a single 7/10-char room code, {@code ip:port}/{@code domain:port},
+     * or dotted host/IP, or scans multi-line Share text for labeled {@code Room Code:} and {@code IP:}
+     * (or legacy {@code IP:Port:}) lines, preferring Room Code when both are valid.
      * Single-label words and oversized inputs (> {@link #MAX_INPUT_CHARS}) return null.
      */
     public static Endpoint parsePaste(String raw) {
         if (raw == null || raw.isEmpty() || raw.length() > MAX_INPUT_CHARS) return null;
-        int limit = raw.length() - LINK_PREFIX.length();
-        for (int idx = 0; idx <= limit; idx++) {
-            if (!raw.regionMatches(true, idx, LINK_PREFIX, 0, LINK_PREFIX.length())) continue;
-            int end = idx;
-            while (end < raw.length()) {
-                char c = raw.charAt(end);
-                if (c <= ' ' || c == '"' || c == '\'' || c == '<' || c == '>') break;
-                end++;
-            }
-            Endpoint ep = parseInviteLink(raw.substring(idx, end));
-            if (ep != null) return ep;
-            idx = end;
-        }
+        String trimmed = trimTrailingPunct(raw.trim());
+        Endpoint single = parseDottedEndpoint(trimmed);
+        if (single == null && !trimmed.isEmpty() && !containsControlOrSpace(trimmed)) single = decode(trimmed);
+        if (single != null) return single;
 
-        String t = trimTrailingPunct(raw.trim());
+        Endpoint codeEp = null;
+        Endpoint ipEp = null;
+        for (String line : raw.split("\\r?\\n")) {
+            String t = line.trim();
+            if (t.isEmpty()) continue;
+            if (codeEp == null) {
+                String val = valueAfterLabel(t, "room code");
+                if (val != null) {
+                    Endpoint ep = decode(trimTrailingPunct(val));
+                    if (ep != null) codeEp = ep;
+                    continue;
+                }
+            }
+            if (ipEp == null) {
+                // Check "ip:port" before "ip" so legacy "IP:Port: 192.168.1.5:24872" does not split at the first colon.
+                String val = valueAfterLabel(t, "ip:port");
+                if (val == null) val = valueAfterLabel(t, "ip");
+                if (val != null) {
+                    Endpoint ep = parseDottedEndpoint(trimTrailingPunct(val));
+                    if (ep != null) ipEp = ep;
+                }
+            }
+        }
+        return codeEp != null ? codeEp : ipEp;
+    }
+
+    private static Endpoint parseDottedEndpoint(String t) {
         if (t.isEmpty() || containsControlOrSpace(t)) return null;
         Endpoint hp = parseHostPort(t, true);
         if (hp != null) return hp;
-        Endpoint code = decode(t);
-        if (code != null) return code;
         if (t.indexOf('.') >= 0 && EdenRoomConfig.hostError(t) == null) {
             return new Endpoint(t, DEFAULT_PORT, false);
         }
         return null;
     }
 
+    private static String valueAfterLabel(String trimmedLine, String label) {
+        int n = label.length();
+        if (trimmedLine.length() <= n || !trimmedLine.regionMatches(true, 0, label, 0, n)) return null;
+        int i = n;
+        while (i < trimmedLine.length() && (trimmedLine.charAt(i) == ' ' || trimmedLine.charAt(i) == '\t')) i++;
+        if (i >= trimmedLine.length() || trimmedLine.charAt(i) != ':') return null;
+        return trimmedLine.substring(i + 1).trim();
+    }
+
     /**
      * Shared resolver for Direct Connect preview, Ping, and Connect.
-     * Splits {@code host:port} / invite links only when called (never mid-keystroke), never re-decodes a host
+     * Splits {@code host:port} only when called (never mid-keystroke), never re-decodes a host
      * split from {@code host:port}, and overrides an embedded/code port only when {@code portEditedByUser} is true.
      */
     public static Resolved resolveDirectConnect(String rawHost, String rawPort, boolean portEditedByUser) {
@@ -198,30 +178,25 @@ public final class EdenRoomCode {
         String h = rawHost.trim();
         if (h.isEmpty()) return Resolved.err("Enter a host IP, domain, or room code.", false);
 
-        Endpoint base = null;
-        if (hasPrefixIgnoreCase(h, "peanuts-eden://")) {
-            base = parseInviteLink(h);
-            if (base == null) return Resolved.err("Enter a valid peanuts-eden://join invite link.", false);
+        Endpoint base;
+        int colon = h.indexOf(':');
+        if (colon >= 0 && h.indexOf(':', colon + 1) < 0 && !h.contains("://") && h.indexOf('/') < 0) {
+            String hostPart = h.substring(0, colon).trim();
+            String portPart = h.substring(colon + 1).trim();
+            String hErr = EdenRoomConfig.hostError(hostPart);
+            if (hErr != null) return Resolved.err(hErr, false);
+            int parsedPort = parseStrictPort(portPart);
+            if (parsedPort < 0) return Resolved.err("Enter a port between 1 and 65535.", false);
+            base = new Endpoint(hostPart, parsedPort, false);
+        } else if (h.indexOf('.') < 0 && !h.equalsIgnoreCase("localhost")) {
+            base = decode(h);
+            if (base == null) return Resolved.err("Enter a valid IP, dotted domain, or 7/10-char room code.", false);
         } else {
-            int colon = h.indexOf(':');
-            if (colon >= 0 && h.indexOf(':', colon + 1) < 0 && !h.contains("://") && h.indexOf('/') < 0) {
-                String hostPart = h.substring(0, colon).trim();
-                String portPart = h.substring(colon + 1).trim();
-                String hErr = EdenRoomConfig.hostError(hostPart);
-                if (hErr != null) return Resolved.err(hErr, false);
-                int parsedPort = parseStrictPort(portPart);
-                if (parsedPort < 0) return Resolved.err("Enter a port between 1 and 65535.", false);
-                base = new Endpoint(hostPart, parsedPort, false);
-            } else if (h.indexOf('.') < 0 && !h.equalsIgnoreCase("localhost")) {
-                base = decode(h);
-                if (base == null) return Resolved.err("Enter a valid IP, dotted domain, or 7/10-char room code.", false);
-            } else {
-                String hErr = EdenRoomConfig.hostError(h);
-                if (hErr != null) return Resolved.err(hErr, false);
-                String pErr = EdenRoomConfig.portError(rawPort);
-                if (pErr != null) return Resolved.err(pErr, true);
-                return Resolved.ok(new Endpoint(h, EdenRoomConfig.parsePort(rawPort), false));
-            }
+            String hErr = EdenRoomConfig.hostError(h);
+            if (hErr != null) return Resolved.err(hErr, false);
+            String pErr = EdenRoomConfig.portError(rawPort);
+            if (pErr != null) return Resolved.err(pErr, true);
+            return Resolved.ok(new Endpoint(h, EdenRoomConfig.parsePort(rawPort), false));
         }
 
         if (portEditedByUser) {
@@ -230,32 +205,6 @@ public final class EdenRoomCode {
             return Resolved.ok(new Endpoint(base.host, EdenRoomConfig.parsePort(rawPort), base.fromCode));
         }
         return Resolved.ok(base);
-    }
-
-    private static Endpoint parseInviteQuery(String query) {
-        if (query.isEmpty()) return null;
-        String host = null;
-        Integer port = null;
-        String[] pairs = query.split("&", -1);
-        for (String pair : pairs) {
-            if (pair.isEmpty()) continue;
-            int eq = pair.indexOf('=');
-            if (eq <= 0) return null;
-            String k = pair.substring(0, eq).toLowerCase(Locale.ROOT);
-            String v = percentDecode(pair.substring(eq + 1));
-            if (v == null) return null;
-            if ("h".equals(k)) {
-                if (host != null) return null;
-                host = v.trim();
-            } else if ("p".equals(k)) {
-                if (port != null) return null;
-                int p = parseStrictPort(v.trim());
-                if (p < 0) return null;
-                port = p;
-            }
-        }
-        if (host == null || host.indexOf('.') < 0 || EdenRoomConfig.hostError(host) != null) return null;
-        return new Endpoint(host, port != null ? port.intValue() : DEFAULT_PORT, false);
     }
 
     private static Endpoint parseHostPort(String s, boolean requireDot) {
@@ -349,38 +298,5 @@ public final class EdenRoomCode {
             if (c <= ' ' || c == 0x7F) return true;
         }
         return false;
-    }
-
-    private static boolean hasPrefixIgnoreCase(String s, String prefix) {
-        return s.length() >= prefix.length() && s.regionMatches(true, 0, prefix, 0, prefix.length());
-    }
-
-    private static String percentDecode(String s) {
-        if (s.indexOf('%') < 0) return s;
-        ByteArrayOutputStream out = new ByteArrayOutputStream(s.length());
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if (c == '%') {
-                if (i + 2 >= s.length()) return null;
-                int hi = hexDigit(s.charAt(i + 1));
-                int lo = hexDigit(s.charAt(i + 2));
-                if (hi < 0 || lo < 0) return null;
-                out.write((hi << 4) | lo);
-                i += 2;
-            } else if (c < 0x80) {
-                out.write(c);
-            } else {
-                byte[] b = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
-                out.write(b, 0, b.length);
-            }
-        }
-        return new String(out.toByteArray(), StandardCharsets.UTF_8);
-    }
-
-    private static int hexDigit(char c) {
-        if (c >= '0' && c <= '9') return c - '0';
-        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-        return -1;
     }
 }

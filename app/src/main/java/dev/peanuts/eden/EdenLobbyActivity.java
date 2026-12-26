@@ -89,7 +89,6 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     private ImageView disconnectBtn;
     private ImageView publicUrlBtn;
     private ImageView publicRefreshBtn;
-    private String pendingJoinLink;
     private AlertDialog shareDialog;
 
     private String savedUsername = "";
@@ -223,42 +222,6 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         buildLobbyView();
         setContentView(frame);
         frame.requestApplyInsets();
-        if (savedInstanceState == null) captureJoinIntent(getIntent());
-    }
-
-    @Override protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        setIntent(intent);
-        captureJoinIntent(intent);
-    }
-
-    private void captureJoinIntent(Intent intent) {
-        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction()) || intent.getData() == null) return;
-        pendingJoinLink = intent.getData().toString();
-        intent.setData(null);
-        intent.setAction(null);
-    }
-
-    private void consumePendingJoinLink() {
-        if (pendingJoinLink == null) return;
-        String raw = pendingJoinLink;
-        pendingJoinLink = null;
-        if (EdenRoomService.current().isSessionOpen()) {
-            Toasts.makeText(this, "Disconnect from your current room before opening an invite link.", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        EdenRoomCode.Endpoint ep = EdenRoomCode.parseInviteLink(raw);
-        if (ep == null) {
-            Toasts.makeText(this, "Invalid Eden Room invite link.", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        dismissUsernameDialog();
-        dismissHostDialog();
-        dismissPublicSortDialog();
-        dismissPublicConfirmDialog();
-        browsingPublic = false;
-        applyDisconnectedModeUi(EdenRoomService.current());
-        openDirectConnectSheet(null, ep);
     }
 
     @Override protected void onStart() {
@@ -273,11 +236,6 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         EdenRoom.addScanListener(scanListener);
         if (browsingPublic && publicLoaded && !publicLoading) renderPublicRooms();
         EdenRoomService.addListener(this);
-    }
-
-    @Override protected void onResume() {
-        super.onResume();
-        consumePendingJoinLink();
     }
 
     @Override protected void onStop() {
@@ -997,10 +955,6 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         playersCard.setVisibility(portraitTab == 1 ? View.VISIBLE : View.GONE);
     }
 
-    private void openDirectConnectSheet(EdenRecentRooms.Entry prefill) {
-        openDirectConnectSheet(prefill, null);
-    }
-
     private boolean readDirectIpModePref() {
         return getSharedPreferences("peanuts", MODE_PRIVATE).getBoolean(PREF_DIRECT_IP_MODE, false);
     }
@@ -1009,17 +963,24 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         getSharedPreferences("peanuts", MODE_PRIVATE).edit().putBoolean(PREF_DIRECT_IP_MODE, ipMode).apply();
     }
 
-    private Button makeSmallTonalBtn(String label, View.OnClickListener click) {
+    private Button makeSmallActionBtn(String label, int textColorRes, Drawable icon, View.OnClickListener click) {
         Button b = PUi.button(this, label, PUi.Kind.TONAL, click);
         b.setTextSize(12);
+        b.setTextColor(PUi.col(this, textColorRes));
         b.setMinHeight(PUi.dp(this, 30));
         b.setMinimumHeight(PUi.dp(this, 30));
         int hp = PUi.dp(this, 10);
         b.setPadding(hp, 0, hp, 0);
+        if (icon != null) {
+            int sz = PUi.dp(this, 14);
+            icon.setBounds(0, 0, sz, sz);
+            b.setCompoundDrawablesRelative(icon, null, null, null);
+            b.setCompoundDrawablePadding(PUi.dp(this, 5));
+        }
         return b;
     }
 
-    private void openDirectConnectSheet(EdenRecentRooms.Entry prefill, EdenRoomCode.Endpoint joinLink) {
+    private void openDirectConnectSheet(EdenRecentRooms.Entry prefill) {
         if (isFinishing() || isDestroyed()) return;
         dismissDirectConnectDialog();
         EdenRoomService.clearFailure();
@@ -1031,19 +992,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         String initHost = saved.host;
         int initPort = saved.port;
         String initPass = saved.password;
-        if (joinLink != null) {
-            // Never leak a previous room's saved password onto a deep-linked server.
-            initPass = "";
-            initHost = joinLink.host;
-            initPort = joinLink.port;
-            if (joinLink.fromCode) {
-                startIpMode = false;
-                String rawCode = EdenRoomCode.encode(joinLink.host, joinLink.port);
-                initCode = rawCode != null ? EdenRoomCode.format(rawCode) : "";
-            } else {
-                startIpMode = true;
-            }
-        } else if (prefill != null) {
+        if (prefill != null) {
             startIpMode = true;
             initHost = prefill.host;
             initPort = prefill.port;
@@ -1065,19 +1014,34 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         LinearLayout labelRow = PUi.row(this);
         directModeHeading = Sheet.heading(this, startIpMode ? "Host & Port" : "Room code");
         labelRow.addView(directModeHeading, PUi.weight());
-        directPasteBtn = makeSmallTonalBtn("Paste", v -> onDirectPasteClicked());
-        labelRow.addView(directPasteBtn, PUi.wrap());
-        directModeBtn = makeSmallTonalBtn(startIpMode ? "Use code" : "Use IP", v -> {
+        Drawable syncIcon = Icons.get(this, "sync", Icons.Ink.NORMAL);
+        if (syncIcon != null) syncIcon = syncIcon.mutate();
+        directModeBtn = makeSmallActionBtn(startIpMode ? "Use code" : "Use IP", R.color.pn_text, syncIcon, v -> {
             boolean nextIpMode = !directIpMode;
-            if (!nextIpMode && directCodeIn != null && directCodeIn.getText().toString().trim().isEmpty() && directPassIn != null) {
-                directPassIn.setText("");
+            if (nextIpMode) {
+                EdenRoomCode.Endpoint ep = directCodeIn != null ? EdenRoomCode.decode(directCodeIn.getText().toString().trim()) : null;
+                if (ep != null) setDirectHostPort(ep.host, ep.port);
+            } else {
+                EdenRoomCode.Endpoint ep = resolveActiveDirectEndpoint(false);
+                if (ep != null && directCodeIn != null) {
+                    String rawCode = EdenRoomCode.encode(ep.host, ep.port);
+                    directCodeIn.setError(null);
+                    directCodeIn.setText(rawCode != null ? EdenRoomCode.format(rawCode) : "");
+                    directCodeIn.setSelection(directCodeIn.getText().length());
+                }
+                if (directCodeIn != null && directCodeIn.getText().toString().trim().isEmpty() && directPassIn != null) {
+                    directPassIn.setText("");
+                }
             }
             applyDirectMode(nextIpMode, true);
             cancelDirectPing(true);
         });
-        LinearLayout.LayoutParams mblp = PUi.wrap();
-        mblp.leftMargin = PUi.dp(this, 6);
-        labelRow.addView(directModeBtn, mblp);
+        labelRow.addView(directModeBtn, PUi.wrap());
+        directPasteBtn = makeSmallActionBtn("Paste", R.color.pn_accent,
+                PUi.icon(this, R.drawable.ic_paste, R.color.pn_accent), v -> onDirectPasteClicked());
+        LinearLayout.LayoutParams pblp = PUi.wrap();
+        pblp.leftMargin = PUi.dp(this, 6);
+        labelRow.addView(directPasteBtn, pblp);
         body.add(labelRow, Sheet.LABEL);
 
         // OTP-style Room code input
@@ -1284,6 +1248,24 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         return r.endpoint;
     }
 
+    private void setDirectHostPort(String host, int port) {
+        directSuppressPortWatch = true;
+        try {
+            if (directHostIn != null) {
+                directHostIn.setError(null);
+                directHostIn.setText(host);
+                directHostIn.setSelection(directHostIn.getText().length());
+            }
+            if (directPortIn != null) {
+                directPortIn.setError(null);
+                directPortIn.setText(String.valueOf(port));
+            }
+            directPortEditedByUser = false;
+        } finally {
+            directSuppressPortWatch = false;
+        }
+    }
+
     private void onDirectPasteClicked() {
         if (directConnectDialog == null || !directConnectDialog.isShowing() || directConnecting) return;
         ClipboardManager cm = getSystemService(ClipboardManager.class);
@@ -1291,40 +1273,21 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         CharSequence raw = (clip != null && clip.getItemCount() > 0) ? clip.getItemAt(0).coerceToText(this) : null;
         EdenRoomCode.Endpoint ep = raw != null ? EdenRoomCode.parsePaste(raw.toString()) : null;
         if (ep == null) {
-            Toasts.makeText(this, "No room code, IP, or invite link in clipboard.", Toast.LENGTH_SHORT).show();
+            Toasts.makeText(this, "No room code or IP in clipboard.", Toast.LENGTH_SHORT).show();
             return;
         }
         EdenRoomCode.Endpoint prev = resolveActiveDirectEndpoint(false);
         boolean changed = prev == null || !ep.host.equals(prev.host) || ep.port != prev.port;
         if (changed && directPassIn != null) directPassIn.setText("");
 
-        if (ep.fromCode) {
-            String rawCode = EdenRoomCode.encode(ep.host, ep.port);
-            String fmt = rawCode != null ? EdenRoomCode.format(rawCode) : "";
-            applyDirectMode(false, false);
-            if (directCodeIn != null) {
-                directCodeIn.setError(null);
-                directCodeIn.setText(fmt);
-                directCodeIn.setSelection(directCodeIn.getText().length());
-            }
-        } else {
-            applyDirectMode(true, false);
-            directSuppressPortWatch = true;
-            try {
-                if (directHostIn != null) {
-                    directHostIn.setError(null);
-                    directHostIn.setText(ep.host);
-                    directHostIn.setSelection(directHostIn.getText().length());
-                }
-                if (directPortIn != null) {
-                    directPortIn.setError(null);
-                    directPortIn.setText(String.valueOf(ep.port));
-                }
-                directPortEditedByUser = false;
-            } finally {
-                directSuppressPortWatch = false;
-            }
+        setDirectHostPort(ep.host, ep.port);
+        String rawCode = EdenRoomCode.encode(ep.host, ep.port);
+        if (directCodeIn != null) {
+            directCodeIn.setError(null);
+            directCodeIn.setText(rawCode != null ? EdenRoomCode.format(rawCode) : "");
+            directCodeIn.setSelection(directCodeIn.getText().length());
         }
+        applyDirectMode(!ep.fromCode, false);
         cancelDirectPing(true);
         updateDirectPreview();
     }
@@ -2580,15 +2543,16 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         }
     }
 
-    private void shareRoomMessage(String roomName, String formattedCode, String ipPort, String link) {
+    private void shareRoomMessage(String roomName, String formattedCode, String ipPort) {
         String title = (roomName != null && !roomName.isEmpty()) ? roomName : "Eden Room";
-        String msg = "Join " + title + " on Peanuts Eden\n"
-                + "Room code: " + formattedCode + "\n"
-                + "IP:Port: " + ipPort + "\n"
-                + link;
+        StringBuilder msg = new StringBuilder("Join ").append(title).append(" on Peanuts Eden\n");
+        if (formattedCode != null && !formattedCode.isEmpty()) {
+            msg.append("Room Code: ").append(formattedCode).append('\n');
+        }
+        msg.append("IP: ").append(ipPort);
         Intent send = new Intent(Intent.ACTION_SEND)
                 .setType("text/plain")
-                .putExtra(Intent.EXTRA_TEXT, msg);
+                .putExtra(Intent.EXTRA_TEXT, msg.toString());
         try {
             startActivity(Intent.createChooser(send, "Share room"));
         } catch (ActivityNotFoundException e) {
@@ -2655,7 +2619,6 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             String ipPort = a.ip + ":" + port;
             String rawCode = EdenRoomCode.encode(a.ip, port);
             String fmtCode = rawCode != null ? EdenRoomCode.format(rawCode) : ipPort;
-            String link = EdenRoomCode.inviteLink(a.ip, port);
 
             LinearLayout card = PUi.inner(this, R.color.pn_tint);
             card.setOrientation(LinearLayout.HORIZONTAL);
@@ -2693,15 +2656,14 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             cilp.leftMargin = gap;
             card.addView(copyIpBtn, cilp);
 
-            if (link != null) {
-                Drawable sd = Icons.get(this, "share", Icons.Ink.NORMAL);
-                if (sd == null) sd = PUi.icon(this, android.R.drawable.ic_menu_share, R.color.pn_text);
-                LinearLayout rowShareBtn = makeShareActionBtn(sd, "Share", "Share room",
-                        v -> shareRoomMessage(s.roomName, fmtCode, ipPort, link));
-                LinearLayout.LayoutParams rslp = PUi.wrap();
-                rslp.leftMargin = gap;
-                card.addView(rowShareBtn, rslp);
-            }
+            Drawable sd = Icons.get(this, "share", Icons.Ink.NORMAL);
+            if (sd == null) sd = PUi.icon(this, android.R.drawable.ic_menu_share, R.color.pn_text);
+            String shareCode = rawCode != null ? fmtCode : null;
+            LinearLayout rowShareBtn = makeShareActionBtn(sd, "Share", "Share room",
+                    v -> shareRoomMessage(s.roomName, shareCode, ipPort));
+            LinearLayout.LayoutParams rslp = PUi.wrap();
+            rslp.leftMargin = gap;
+            card.addView(rowShareBtn, rslp);
             body.add(card, i == 0 ? 0 : Sheet.GROUP);
         }
         AlertDialog d = new Sheet(this)

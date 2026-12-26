@@ -27,12 +27,8 @@ class Wiring(unittest.TestCase):
         act_block = m[act_start:m.index('/>', act_start)]
         self.assertIn('android:exported="false"', act_block)
         self.assertIn('android:launchMode="singleTask"', act_block)
-        self.assertIn('android:name="${applicationId}.EdenJoin"', m)
-        self.assertIn('<data android:scheme="peanuts-eden" android:host="join" />', m)
-        alias_start = m.index('android:name="${applicationId}.EdenJoin"')
-        alias_block = m[alias_start:m.index('</activity-alias>', alias_start)]
-        self.assertIn('android:exported="true"', alias_block)
-        self.assertNotIn('pathPrefix', alias_block)
+        self.assertNotIn('EdenJoin', m)
+        self.assertNotIn('peanuts-eden', m)
         svc = src(EDEN / 'EdenRoomService.java')
         self.assertIn('Build.VERSION.SDK_INT >= 34', svc)
         self.assertIn('FOREGROUND_SERVICE_TYPE_SPECIAL_USE', svc)

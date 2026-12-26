@@ -55,41 +55,44 @@ public final class EdenRoomCodeJvmTest {
         EdenRoomCode.Endpoint norm = EdenRoomCode.decode(c.replace('0', 'O').replace('1', 'i'));
         check(norm != null && "192.168.1.1".equals(norm.host), "non-leading O/I normalization");
 
-        // Invite links: IPv4 code form & dotted domain query form (never password)
-        String ipLink = EdenRoomCode.inviteLink("192.168.1.50", 24872);
-        check(ipLink != null && ipLink.startsWith("peanuts-eden://join/") && ipLink.length() == "peanuts-eden://join/".length() + 7, "ip invite link: " + ipLink);
-        EdenRoomCode.Endpoint ipFromLink = EdenRoomCode.parseInviteLink(ipLink);
-        check(ipFromLink != null && "192.168.1.50".equals(ipFromLink.host) && ipFromLink.port == 24872, "parse ip link");
+        // Multi-line Share message paste parsing (WhatsApp format, reversed order, padding, legacy IP:Port:, fallbacks)
+        String fmtC = EdenRoomCode.format(c);
+        EdenRoomCode.Endpoint pShare = EdenRoomCode.parsePaste(
+                "Join Mario Room on Peanuts Eden\nRoom Code: " + fmtC + "\nIP: 192.168.1.99:25000");
+        check(pShare != null && pShare.fromCode && "192.168.1.1".equals(pShare.host) && pShare.port == 24872,
+                "share message prefers Room Code");
 
-        String domLink = EdenRoomCode.inviteLink("play.example.com", 25001);
-        check("peanuts-eden://join?h=play.example.com&p=25001".equals(domLink), "domain invite link: " + domLink);
-        EdenRoomCode.Endpoint domFromLink = EdenRoomCode.parseInviteLink(domLink);
-        check(domFromLink != null && "play.example.com".equals(domFromLink.host) && domFromLink.port == 25001, "parse domain link");
+        EdenRoomCode.Endpoint pReversed = EdenRoomCode.parsePaste(
+                "IP: 192.168.1.99:25000\nRoom Code: " + fmtC);
+        check(pReversed != null && pReversed.fromCode && "192.168.1.1".equals(pReversed.host) && pReversed.port == 24872,
+                "reversed order still prefers Room Code");
 
-        check(EdenRoomCode.inviteLink("laptop1", 24872) == null, "no invite link for single-label host");
-        check(EdenRoomCode.parseInviteLink("peanuts-eden://join?h=laptop1&p=24872") == null, "reject single-label query host");
-        check(EdenRoomCode.parseInviteLink("peanuts-eden://join?h=play.example.com&p=0") == null, "reject port 0 query");
-        check(EdenRoomCode.parseInviteLink("peanuts-eden://join?h=play.example.com&h=evil.com") == null, "reject dup h");
-        check(EdenRoomCode.parseInviteLink("http://example.com") == null, "reject http link");
-        check(EdenRoomCode.parseInviteLink("peanuts-eden://join/laptop1") == null, "reject bad code link");
+        EdenRoomCode.Endpoint pPadded = EdenRoomCode.parsePaste(
+                "Join Room\nIP   : 192.168.1.5:24872");
+        check(pPadded != null && !pPadded.fromCode && "192.168.1.5".equals(pPadded.host) && pPadded.port == 24872,
+                "padded spaces before colon in IP line");
 
-        // Embedded share message paste parsing & trailing punctuation trimming
-        EdenRoomCode.Endpoint pMsg = EdenRoomCode.parsePaste("Join my room! (" + ipLink + ").");
-        check(pMsg != null && "192.168.1.50".equals(pMsg.host) && pMsg.port == 24872, "embedded ip link paste");
-        EdenRoomCode.Endpoint pDomMsg = EdenRoomCode.parsePaste("Room link: " + domLink + "!");
-        check(pDomMsg != null && "play.example.com".equals(pDomMsg.host) && pDomMsg.port == 25001, "embedded domain link paste");
-        EdenRoomCode.Endpoint pTurkish = EdenRoomCode.parsePaste("Join \u0130stanbul room " + ipLink);
-        check(pTurkish != null && "192.168.1.50".equals(pTurkish.host) && pTurkish.port == 24872, "Turkish I-dot before link");
-        StringBuilder manyTurkish = new StringBuilder();
-        for (int i = 0; i < 40; i++) manyTurkish.append('\u0130');
-        EdenRoomCode.Endpoint pManyTurkish = EdenRoomCode.parsePaste(manyTurkish + " " + ipLink);
-        check(pManyTurkish != null && "192.168.1.50".equals(pManyTurkish.host) && pManyTurkish.port == 24872, "repeated I-dot no OOB");
-        EdenRoomCode.Endpoint pCode = EdenRoomCode.parsePaste("  " + EdenRoomCode.format(c) + "  ");
-        check(pCode != null && "192.168.1.1".equals(pCode.host), "paste formatted code");
+        EdenRoomCode.Endpoint pLegacyLabel = EdenRoomCode.parsePaste(
+                "Join Room\nIP:Port: 192.168.1.5:25555");
+        check(pLegacyLabel != null && !pLegacyLabel.fromCode && "192.168.1.5".equals(pLegacyLabel.host) && pLegacyLabel.port == 25555,
+                "legacy IP:Port: label parses");
+
+        EdenRoomCode.Endpoint pFallback = EdenRoomCode.parsePaste(
+                "Room Code: laptop1\nIP: 100.64.1.2:25000");
+        check(pFallback != null && !pFallback.fromCode && "100.64.1.2".equals(pFallback.host) && pFallback.port == 25000,
+                "invalid Room Code falls back to valid IP");
+
+        check(EdenRoomCode.parsePaste("IP: laptop1") == null, "single-label IP line rejected");
+        check(EdenRoomCode.parsePaste("peanuts-eden://join/" + c) == null, "invite link rejected by parsePaste");
+        check(!EdenRoomCode.resolveDirectConnect("peanuts-eden://join/" + c, "24872", false).isOk(),
+                "invite link rejected by resolveDirectConnect");
+
+        EdenRoomCode.Endpoint pCode = EdenRoomCode.parsePaste("  " + fmtC + "  ");
+        check(pCode != null && pCode.fromCode && "192.168.1.1".equals(pCode.host), "paste formatted code");
         EdenRoomCode.Endpoint pHp = EdenRoomCode.parsePaste("100.64.1.2:25555,");
-        check(pHp != null && "100.64.1.2".equals(pHp.host) && pHp.port == 25555, "paste ip:port with trailing comma");
+        check(pHp != null && !pHp.fromCode && "100.64.1.2".equals(pHp.host) && pHp.port == 25555, "paste ip:port with trailing comma");
         EdenRoomCode.Endpoint pDom = EdenRoomCode.parsePaste("play.example.com");
-        check(pDom != null && "play.example.com".equals(pDom.host) && pDom.port == 24872, "paste dotted domain");
+        check(pDom != null && !pDom.fromCode && "play.example.com".equals(pDom.host) && pDom.port == 24872, "paste dotted domain");
 
         // Reject random words, single-label hosts, and >1 KB hostile inputs
         check(EdenRoomCode.parsePaste("hello") == null, "reject plain word");
@@ -99,7 +102,6 @@ public final class EdenRoomCodeJvmTest {
         StringBuilder huge = new StringBuilder();
         for (int i = 0; i < EdenRoomCode.MAX_INPUT_CHARS + 50; i++) huge.append('a');
         check(EdenRoomCode.parsePaste(huge.toString()) == null, "reject >1 KB paste");
-        check(EdenRoomCode.parseInviteLink(ipLink + huge) == null, "reject >1 KB link");
 
         // Shared resolver precedence: stale saved port vs manual edit, and no re-decode of host:port
         String code10 = EdenRoomCode.encode("100.64.1.2", 26000);
