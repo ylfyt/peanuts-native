@@ -22,25 +22,14 @@ Finish the remaining quality-of-life, reliability, and test-automation improveme
 
 ---
 
-## 2. Pinned / Favorite Rooms
-
-- **Store (`EdenRecentRooms.java`):**
-  - Add a backward-compatible optional 7th column `pinned` (`0`/`1`, defaulting to `false` for 5/6-column files) and `togglePin(current, host, port)`.
-  - Apply `MAX_RECENT = 10` only to *unpinned* entries across `record()`, `togglePin()` (trimming excess unpinned rooms when unpinning), `serialize()`, and `parse()` (with a separate higher sanity cap on total rows in `parse()` so pinned rooms past 10 are never silently dropped on save/reload).
-  - Preserve `pinned` when deduplicating in `record()`, and keep pinned entries sorted ahead of unpinned entries in both `record()` and `togglePin()`.
-- **UI (`EdenLobbyActivity.java`):**
-  - Add a compact pin toggle button on each Recent room row alongside Fill (`ic_edit`) and Remove (`ic_close`).
-
----
-
-## 3. Wire Native C Tests into `tests/test_eden.py`
+## 2. Wire Native C Tests into `tests/test_eden.py`
 
 - Add `t_eden_dispatch`, `t_coop_eden`, and `t_eden_lobby` to the `Native` test class in `tests/test_eden.py`, compiled against vendored `third_party/zstd/zstddeclib.c` and `third_party/enet/*.c` (requires only `cc`, no system `libzstd-dev`), skipping `t_eden_lobby` when `sys.platform != 'linux'` (abstract `AF_UNIX` sockets).
 - Add a second-peer chat broadcast receipt assertion to `engine/peanuts/coop_eden/tests/t_eden_lobby.c`.
 
 ---
 
-## 4. LAN mDNS Discovery (`_peanuts-eden._udp`, Optional / Pending)
+## 3. LAN mDNS Discovery (`_peanuts-eden._udp`, Optional / Pending)
 
 - Self-contained in `dev/peanuts/eden/` (zero changes to `dev/peanuts/local/`); reuses existing `CHANGE_WIFI_MULTICAST_STATE` permission in `AndroidManifest.xml`.
 - **TXT record (`EdenLanTxt.java`, pure Java, strictly validated):** Service type `_peanuts-eden._udp`, service name `Eden-<8 random hex>`. Fields: `v=1`, `n=<roomName>` (`<= 64B` UTF-8), `c=<count>/<slots>`, `p=<port>`, `l=0|1` (password locked), `h=<hostNick>` (optional, `<= 20B`).
@@ -55,6 +44,6 @@ Finish the remaining quality-of-life, reliability, and test-automation improveme
 | Layer | Check / Test | Pass Criteria |
 |---|---|---|
 | **Native C** | `t_eden_lobby`, `t_coop_eden`, `t_eden_dispatch` (via `tests/test_eden.py`) | Second-peer chat broadcast received; `500 ms` IPC retry backoff after refusal; compiles with only `cc` + vendored zstd/ENet |
-| **JVM & Wiring** | `EdenRecentRoomsJvmTest`, `EdenLanTxtJvmTest` (when un-deferred), `tests/test_eden.py` | 7th-col `pinned`, preserve-on-`record`, pinned-first sort, >10 total rows survive serialize/parse; mDNS TXT encode/decode (when un-deferred) |
+| **JVM & Wiring** | `EdenLanTxtJvmTest` (when un-deferred), `tests/test_eden.py` | mDNS TXT encode/decode (when un-deferred) |
 | **API 31-35** | `packer/tests/test_android_api31.py`, `scripts/check-min-api.py` | Any API 33/34 `SdkExtensions` & `NsdManager` calls guarded |
-| **On-Device** | Recents, In-game `EdenRoomTab`, Nearby on Wi-Fi | In-game `Reconnect` keeps service started across game exit & re-attaches `:game` promptly; pinned rooms stay at top and never evict; Nearby on Wi-Fi discovers hosted room on LAN & joins |
+| **On-Device** | In-game `EdenRoomTab`, Nearby on Wi-Fi | In-game `Reconnect` keeps service started across game exit & re-attaches `:game` promptly; Nearby on Wi-Fi discovers hosted room on LAN & joins |

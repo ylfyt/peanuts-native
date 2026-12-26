@@ -101,6 +101,10 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     private LinearLayout hubTilesContainer;
     private LinearLayout hubBrowseTile, hubDirectTile, hubHostTile;
     private TextView hubDirectSubtitle;
+    private LinearLayout pinnedCard;
+    private LinearLayout pinnedList;
+    private TextView pinnedReorderBtn;
+    private boolean reorderingPins;
     private LinearLayout recentCard;
     private LinearLayout recentList;
 
@@ -277,6 +281,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     }
 
     @Override protected void onStop() {
+        reorderingPins = false;
         dismissUsernameDialog();
         dismissDirectConnectDialog();
         dismissHostDialog();
@@ -320,6 +325,11 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     private void handleBackNavigation() {
         if (browsingPublic && !isInLobby(EdenRoomService.current())) {
             setPublicBrowse(false);
+            return;
+        }
+        if (reorderingPins && !isInLobby(EdenRoomService.current())) {
+            reorderingPins = false;
+            refreshRecents();
             return;
         }
         if (isInLobby(EdenRoomService.current()) && isTaskRoot()) {
@@ -617,6 +627,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
 
         LinearLayout wrap = new LinearLayout(this);
         wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(0, 0, 0, PUi.dp(this, 12));
         hubScroll.addView(wrap, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         hubErrorBox = makeErrorBanner();
@@ -639,6 +650,30 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         applyHubGridLayout();
         refreshDirectTileSubtitle();
 
+        pinnedCard = PUi.card(this);
+        LinearLayout pinnedHead = PUi.row(this);
+        pinnedHead.addView(PUi.heading(this, "Pinned rooms"), PUi.weight());
+        pinnedReorderBtn = PUi.text(this, "Reorder", 13, R.color.pn_accent, 700);
+        pinnedReorderBtn.setPadding(PUi.dp(this, 10), PUi.dp(this, 4), PUi.dp(this, 10), PUi.dp(this, 4));
+        pinnedReorderBtn.setBackground(ThemeParts.pressable(this, ThemeParts.Part.PILL,
+                PUi.col(this, R.color.pn_tint), PUi.dp(this, 999), 0, 0));
+        pinnedReorderBtn.setClickable(true);
+        pinnedReorderBtn.setFocusable(true);
+        pinnedReorderBtn.setVisibility(View.GONE);
+        pinnedReorderBtn.setOnClickListener(v -> {
+            reorderingPins = !reorderingPins;
+            refreshRecents();
+        });
+        pinnedHead.addView(pinnedReorderBtn, PUi.wrap());
+        PUi.add(pinnedCard, pinnedHead, 0);
+        pinnedList = new LinearLayout(this);
+        pinnedList.setOrientation(LinearLayout.VERTICAL);
+        PUi.add(pinnedCard, pinnedList, 10);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        plp.topMargin = PUi.dp(this, 12);
+        pinnedCard.setVisibility(View.GONE);
+        wrap.addView(pinnedCard, plp);
+
         recentCard = PUi.card(this);
         PUi.add(recentCard, PUi.heading(this, "Recent rooms"), 0);
         recentList = new LinearLayout(this);
@@ -646,7 +681,6 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         PUi.add(recentCard, recentList, 10);
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         rlp.topMargin = PUi.dp(this, 12);
-        rlp.bottomMargin = PUi.dp(this, 12);
         recentCard.setVisibility(View.GONE);
         wrap.addView(recentCard, rlp);
 
@@ -1392,7 +1426,12 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     }
 
     private void setPublicBrowse(boolean show) {
-        if (!show) {
+        if (show) {
+            if (reorderingPins) {
+                reorderingPins = false;
+                refreshRecents();
+            }
+        } else {
             EdenRoomService.clearFailure();
             returnToPublicOnLeave = false;
         }
@@ -2045,62 +2084,139 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     }
 
     private void refreshRecents() {
-        if (recentCard == null || recentList == null) return;
+        if (recentCard == null || recentList == null || pinnedCard == null || pinnedList == null) return;
         List<EdenRecentRooms.Entry> entries = EdenRoom.readRecents(this);
-        recentList.removeAllViews();
-        if (entries.isEmpty()) {
-            recentCard.setVisibility(View.GONE);
-            return;
-        }
-        recentCard.setVisibility(View.VISIBLE);
+        List<EdenRecentRooms.Entry> pinned = new java.util.ArrayList<>();
+        List<EdenRecentRooms.Entry> recent = new java.util.ArrayList<>();
         for (EdenRecentRooms.Entry e : entries) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setBackground(PUi.round(PUi.col(this, R.color.pn_tint), PUi.dp(this, 14), 0, 0));
-            row.setPadding(PUi.dp(this, 12), PUi.dp(this, 8), PUi.dp(this, 6), PUi.dp(this, 8));
+            if (e.pinned) pinned.add(e);
+            else recent.add(e);
+        }
+        if (pinned.size() < 2) reorderingPins = false;
+        if (pinnedReorderBtn != null) {
+            pinnedReorderBtn.setVisibility(pinned.size() >= 2 ? View.VISIBLE : View.GONE);
+            pinnedReorderBtn.setText(reorderingPins ? "Done" : "Reorder");
+        }
 
-            LinearLayout info = new LinearLayout(this);
-            info.setOrientation(LinearLayout.VERTICAL);
+        pinnedList.removeAllViews();
+        if (pinned.isEmpty()) {
+            pinnedCard.setVisibility(View.GONE);
+        } else {
+            pinnedCard.setVisibility(View.VISIBLE);
+            for (int i = 0; i < pinned.size(); i++) {
+                PUi.add(pinnedList, buildRoomRow(pinned.get(i), reorderingPins, i, pinned.size()), 6);
+            }
+        }
+
+        recentList.removeAllViews();
+        if (recent.isEmpty()) {
+            recentCard.setVisibility(View.GONE);
+        } else {
+            recentCard.setVisibility(View.VISIBLE);
+            for (EdenRecentRooms.Entry e : recent) {
+                PUi.add(recentList, buildRoomRow(e, false, -1, 0), 6);
+            }
+        }
+    }
+
+    private LinearLayout buildRoomRow(EdenRecentRooms.Entry e, boolean reorderMode, int pinIdx, int pinCount) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(PUi.round(PUi.col(this, R.color.pn_tint), PUi.dp(this, 14), 0, 0));
+        row.setPadding(PUi.dp(this, 6), PUi.dp(this, 8), PUi.dp(this, 6), PUi.dp(this, 8));
+
+        int starIcon = e.pinned ? R.drawable.ic_star : R.drawable.ic_star_outline;
+        int starColor = e.pinned ? R.color.pn_accent : R.color.pn_text_2;
+        String starDesc = (e.pinned ? "Unpin " : "Pin ") + e.displayName();
+        ImageView star = PUi.iconButton(this, starIcon, starDesc, PUi.Kind.QUIET, v -> {
+            if (reorderMode) return;
+            boolean changed = EdenRoom.togglePinRecent(this, e.host, e.port);
+            if (!changed && !e.pinned) {
+                Toasts.makeText(this, "Up to " + EdenRecentRooms.MAX_PINNED + " pinned rooms.", Toast.LENGTH_SHORT).show();
+            }
+            refreshRecents();
+        });
+        star.setImageDrawable(PUi.icon(this, starIcon, starColor));
+        if (reorderMode) {
+            star.setEnabled(false);
+            star.setAlpha(0.35f);
+        }
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(PUi.dp(this, 36), PUi.dp(this, 36));
+        slp.rightMargin = PUi.dp(this, 2);
+        row.addView(star, slp);
+
+        LinearLayout info = new LinearLayout(this);
+        info.setOrientation(LinearLayout.VERTICAL);
+        if (!reorderMode) {
             info.setClickable(true);
             info.setFocusable(true);
             info.setOnClickListener(v -> connectFromRecent(e));
+        }
 
-            TextView title = PUi.text(this, e.displayName(), 14, R.color.pn_text, 700);
-            title.setSingleLine(true);
-            title.setEllipsize(TextUtils.TruncateAt.END);
-            info.addView(title, PUi.fill());
+        TextView title = PUi.text(this, e.displayName(), 14, R.color.pn_text, 700);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        info.addView(title, PUi.fill());
 
-            TextView sub = PUi.small(this, e.addressLabel());
-            sub.setSingleLine(true);
-            sub.setEllipsize(TextUtils.TruncateAt.END);
-            PUi.add(info, sub, 2);
+        TextView sub = PUi.small(this, e.addressLabel());
+        sub.setSingleLine(true);
+        sub.setEllipsize(TextUtils.TruncateAt.END);
+        PUi.add(info, sub, 2);
 
-            row.addView(info, PUi.weight());
+        row.addView(info, PUi.weight());
 
-            if (e.isPublic) {
-                TextView pub = PUi.chip(this, "Public");
-                pub.setBackground(PUi.round(PUi.col(this, R.color.pn_card), PUi.dp(this, 999), PUi.col(this, R.color.pn_card_stroke), PUi.dp(this, 1)));
-                pub.setTextColor(PUi.col(this, R.color.pn_accent));
-                pub.setPadding(PUi.dp(this, 8), PUi.dp(this, 3), PUi.dp(this, 8), PUi.dp(this, 3));
-                LinearLayout.LayoutParams plp = PUi.wrap();
-                plp.leftMargin = PUi.dp(this, 6);
-                row.addView(pub, plp);
-            }
+        if (reorderMode) {
+            ImageView up = PUi.iconButton(this, R.drawable.ic_chevron, "Move " + e.displayName() + " up", PUi.Kind.QUIET, v -> {
+                if (EdenRoom.movePinRecent(this, e.host, e.port, -1)) refreshRecents();
+            });
+            up.setImageDrawable(PUi.icon(this, R.drawable.ic_chevron, R.color.pn_text_2));
+            up.setRotation(-90f);
+            boolean canUp = pinIdx > 0;
+            up.setEnabled(canUp);
+            up.setAlpha(canUp ? 1f : 0.28f);
+            LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(PUi.dp(this, 36), PUi.dp(this, 36));
+            ulp.leftMargin = PUi.dp(this, 4);
+            row.addView(up, ulp);
 
-            if (!e.password.isEmpty()) {
-                LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(PUi.dp(this, 16), PUi.dp(this, 16));
-                llp.leftMargin = PUi.dp(this, 6);
-                row.addView(makeLockIcon(), llp);
-            }
+            ImageView down = PUi.iconButton(this, R.drawable.ic_chevron, "Move " + e.displayName() + " down", PUi.Kind.QUIET, v -> {
+                if (EdenRoom.movePinRecent(this, e.host, e.port, 1)) refreshRecents();
+            });
+            down.setImageDrawable(PUi.icon(this, R.drawable.ic_chevron, R.color.pn_text_2));
+            down.setRotation(90f);
+            boolean canDown = pinIdx < pinCount - 1;
+            down.setEnabled(canDown);
+            down.setAlpha(canDown ? 1f : 0.28f);
+            LinearLayout.LayoutParams dnlp = new LinearLayout.LayoutParams(PUi.dp(this, 36), PUi.dp(this, 36));
+            dnlp.leftMargin = PUi.dp(this, 2);
+            row.addView(down, dnlp);
+            return row;
+        }
 
-            ImageView fill = PUi.iconButton(this, R.drawable.ic_edit, "Edit " + e.displayName(), PUi.Kind.QUIET,
-                    v -> openDirectConnectSheet(e));
-            fill.setImageDrawable(PUi.icon(this, R.drawable.ic_edit, R.color.pn_text_2));
-            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(PUi.dp(this, 36), PUi.dp(this, 36));
-            flp.leftMargin = PUi.dp(this, 4);
-            row.addView(fill, flp);
+        if (e.isPublic) {
+            TextView pub = PUi.chip(this, "Public");
+            pub.setBackground(PUi.round(PUi.col(this, R.color.pn_card), PUi.dp(this, 999), PUi.col(this, R.color.pn_card_stroke), PUi.dp(this, 1)));
+            pub.setTextColor(PUi.col(this, R.color.pn_accent));
+            pub.setPadding(PUi.dp(this, 8), PUi.dp(this, 3), PUi.dp(this, 8), PUi.dp(this, 3));
+            LinearLayout.LayoutParams plp = PUi.wrap();
+            plp.leftMargin = PUi.dp(this, 6);
+            row.addView(pub, plp);
+        }
 
+        if (!e.password.isEmpty()) {
+            LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(PUi.dp(this, 16), PUi.dp(this, 16));
+            llp.leftMargin = PUi.dp(this, 6);
+            row.addView(makeLockIcon(), llp);
+        }
+
+        ImageView fill = PUi.iconButton(this, R.drawable.ic_edit, "Edit " + e.displayName(), PUi.Kind.QUIET,
+                v -> openDirectConnectSheet(e));
+        fill.setImageDrawable(PUi.icon(this, R.drawable.ic_edit, R.color.pn_text_2));
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(PUi.dp(this, 36), PUi.dp(this, 36));
+        flp.leftMargin = PUi.dp(this, 4);
+        row.addView(fill, flp);
+
+        if (!e.pinned) {
             ImageView del = PUi.iconButton(this, R.drawable.ic_close, "Remove " + e.displayName(), PUi.Kind.QUIET, v -> {
                 EdenRoom.removeRecent(this, e.host, e.port);
                 refreshRecents();
@@ -2109,9 +2225,8 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(PUi.dp(this, 36), PUi.dp(this, 36));
             dlp.leftMargin = PUi.dp(this, 2);
             row.addView(del, dlp);
-
-            PUi.add(recentList, row, 6);
         }
+        return row;
     }
 
     private void sendChat() {
@@ -2222,6 +2337,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         dismissPublicSortDialog();
         dismissPublicConfirmDialog();
         dismissConnectingDialog();
+        reorderingPins = false;
         connectingLabel = "";
         browsingPublic = false;
         hubErrorBox.setVisibility(View.GONE);

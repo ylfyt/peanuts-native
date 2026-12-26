@@ -194,6 +194,22 @@ public final class EdenRoom {
         writeAtomic(new File(c.getFilesDir(), RECENTS_REL), EdenRecentRooms.serialize(updated));
     }
 
+    static boolean togglePinRecent(Context c, String host, int port) {
+        List<EdenRecentRooms.Entry> cur = readRecents(c);
+        List<EdenRecentRooms.Entry> updated = EdenRecentRooms.togglePin(cur, host, port);
+        if (updated == cur) return false;
+        writeAtomic(new File(c.getFilesDir(), RECENTS_REL), EdenRecentRooms.serialize(updated));
+        return true;
+    }
+
+    static boolean movePinRecent(Context c, String host, int port, int delta) {
+        List<EdenRecentRooms.Entry> cur = readRecents(c);
+        List<EdenRecentRooms.Entry> updated = EdenRecentRooms.movePin(cur, host, port, delta);
+        if (updated == cur) return false;
+        writeAtomic(new File(c.getFilesDir(), RECENTS_REL), EdenRecentRooms.serialize(updated));
+        return true;
+    }
+
     static List<EdenRecentRooms.Entry> removeRecent(Context c, String host, int port) {
         List<EdenRecentRooms.Entry> updated = EdenRecentRooms.remove(readRecents(c), host, port);
         writeAtomic(new File(c.getFilesDir(), RECENTS_REL), EdenRecentRooms.serialize(updated));
