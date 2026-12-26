@@ -124,11 +124,24 @@ public final class Json {
                 long x = Long.parseLong(n);
                 return x == (int) x ? (Object) (int) x : (Object) x;
             } catch (NumberFormatException overflow) {
+                if (n.length() <= 20 && isDigits(n)) {
+                    java.math.BigInteger bi = new java.math.BigInteger(n);
+                    if (bi.bitLength() <= 64) return bi;
+                }
                 return Double.parseDouble(n);
             }
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException("JSON: no value at " + from);
         }
+    }
+
+    private static boolean isDigits(String s) {
+        if (s.isEmpty()) return false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
     }
 
     private static void expect(String s, int[] at, char c) {

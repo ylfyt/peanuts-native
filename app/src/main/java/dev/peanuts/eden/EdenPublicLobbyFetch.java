@@ -3,6 +3,7 @@ package dev.peanuts.eden;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.math.BigInteger;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -147,9 +148,17 @@ final class EdenPublicLobbyFetch {
 
     private static long optLong(Map<?, ?> m, String key, long def) {
         Object v = m.get(key);
-        if (v instanceof Number) return ((Number) v).longValue();
+        if (v instanceof BigInteger) {
+            BigInteger bi = (BigInteger) v;
+            if (bi.signum() >= 0 && bi.bitLength() <= 64) return bi.longValue();
+            return def;
+        }
+        if (v instanceof Integer || v instanceof Long) {
+            long x = ((Number) v).longValue();
+            return x >= 0 ? x : def;
+        }
         if (v instanceof String) {
-            try { return Long.parseLong(((String) v).trim()); } catch (NumberFormatException ignored) {}
+            try { return Long.parseUnsignedLong(((String) v).trim()); } catch (NumberFormatException ignored) {}
         }
         return def;
     }

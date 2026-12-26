@@ -14,6 +14,8 @@ import android.view.View;
 
 import java.io.File;
 import java.io.IOException;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InterfaceAddress;
@@ -22,10 +24,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import dev.peanuts.app.R;
 import dev.peanuts.local.ArmedStart;
@@ -52,6 +56,47 @@ public final class EdenRoom {
     private static final String UID_REL = "eden/uid.txt";
     private static final String LIVE_IPC_REL = "eden/ipc";
     private static final String ARMED_LOCAL_REL = "local/armed";
+
+    private static volatile Set<Long> scannedTitleIds = Collections.emptySet();
+    private static volatile boolean scannedOnce;
+    private static final CopyOnWriteArrayList<Runnable> scanListeners = new CopyOnWriteArrayList<>();
+
+    public static void setScannedTitleIds(Collection<String> hexIds) {
+        scannedTitleIds = EdenPublicRoom.parseTitleIds(hexIds);
+        scannedOnce = true;
+        for (Runnable r : scanListeners) r.run();
+    }
+
+    static Set<Long> scannedTitleIds() { return scannedTitleIds; }
+
+    static boolean hasScanned() { return scannedOnce; }
+
+    static void addScanListener(Runnable r) {
+        if (r != null) scanListeners.addIfAbsent(r);
+    }
+
+    static void removeScanListener(Runnable r) {
+        scanListeners.remove(r);
+    }
+
+    /** Reads persisted title IDs from {@code dev.peanuts.app.Game.load(ctx)}; call off the main thread. */
+    static Set<Long> loadPersistedTitleIds(Context c) {
+        List<String> hexIds = new ArrayList<>();
+        try {
+            Class<?> game = Class.forName("dev.peanuts.app.Game");
+            Method load = game.getDeclaredMethod("load", Context.class);
+            load.setAccessible(true);
+            Field id = game.getDeclaredField("titleId");
+            id.setAccessible(true);
+            for (Object g : (List<?>) load.invoke(null, c)) {
+                Object val = id.get(g);
+                if (val != null) hexIds.add(String.valueOf(val));
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            Log.w(TAG, "game list unreadable: " + e);
+        }
+        return EdenPublicRoom.parseTitleIds(hexIds);
+    }
 
     public static String ipcSocketName(Context c) {
         return "peanuts-eden-" + c.getPackageName();

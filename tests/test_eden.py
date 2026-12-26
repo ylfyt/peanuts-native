@@ -68,6 +68,12 @@ class Wiring(unittest.TestCase):
         pm = src(APP / 'main/java/dev/peanuts/play/PlayMode.java')
         self.assertIn('public static boolean inEdenMode()', pm)
 
+    def test_library_hands_scanned_title_ids_to_eden(self):
+        lib = src(APP / 'main/java/dev/peanuts/ui/Library.java')
+        start = lib.index('private static void handToRooms(')
+        body = lib[start:lib.index('\n    }', start)]
+        self.assertIn('dev.peanuts.eden.EdenRoom.setScannedTitleIds(names.keySet());', body)
+
 
 @unittest.skipUnless(shutil.which('javac') and shutil.which('java'), 'no JDK')
 class Jvm(unittest.TestCase):

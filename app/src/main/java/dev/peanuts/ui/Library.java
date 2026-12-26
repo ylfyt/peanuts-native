@@ -97,6 +97,7 @@ public final class Library {
             if (x.packDir != null) packs.put(id, x.packDir.getPath());
         }
         dev.peanuts.local.ScannedGames.set(names, packs);
+        dev.peanuts.eden.EdenRoom.setScannedTitleIds(names.keySet());
     }
     private static List<CompanionPort.Item> catalog = new ArrayList<>();
     private static boolean catalogFetched, everScanned;

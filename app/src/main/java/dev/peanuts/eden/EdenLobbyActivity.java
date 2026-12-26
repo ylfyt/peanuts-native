@@ -7,6 +7,7 @@ import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
@@ -18,6 +19,7 @@ import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.text.Layout;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
@@ -36,6 +38,7 @@ import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -45,7 +48,9 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
@@ -66,6 +71,10 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     private static final int PING_TIMEOUT_MS = 2500;
     private static final int REQ_NOTIFY = 4202;
     private static final String PREF_DIRECT_IP_MODE = "eden_direct_ip_mode";
+    private static final String PREF_PUBLIC_OPEN = "eden_public_open_only";
+    private static final String PREF_PUBLIC_NOT_FULL = "eden_public_not_full_only";
+    private static final String PREF_PUBLIC_MY_GAMES = "eden_public_my_games_only";
+    private static final String PREF_PUBLIC_SORT = "eden_public_sort";
 
     private final ExecutorService httpExec = Executors.newSingleThreadExecutor();
     private final ExecutorService pingExec = Executors.newFixedThreadPool(2);
@@ -79,7 +88,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     private ImageView shareBtn;
     private ImageView disconnectBtn;
     private ImageView publicUrlBtn;
-    private Button publicRefreshBtn;
+    private ImageView publicRefreshBtn;
     private String pendingJoinLink;
     private AlertDialog shareDialog;
 
@@ -122,13 +131,20 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     private TextView publicConnectErrorBox;
     private EditText publicSearchIn;
     private ImageView publicSearchClearBtn;
-    private TextView publicOpenChip, publicNotFullChip, publicCountText;
+    private TextView publicOpenChip, publicNotFullChip, publicMyGamesChip, publicSortText, publicCountText, publicScanNote;
+    private LinearLayout publicSortChip;
     private LinearLayout publicStatusBox;
     private ListView publicListView;
     private PublicRoomAdapter publicAdapter;
     private boolean browsingPublic;
-    private boolean publicOpenOnly;
+    private boolean publicOpenOnly = true;
     private boolean publicNotFullOnly;
+    private boolean publicMyGamesOnly;
+    private EdenPublicRoom.Sort publicSort = EdenPublicRoom.Sort.MOST_PLAYERS;
+    private volatile Set<Long> persistedTitleIds = Collections.emptySet();
+    private final Runnable scanListener = () -> runOnUiThread(() -> {
+        if (!isFinishing() && !isDestroyed() && browsingPublic) renderPublicRooms();
+    });
     private boolean publicLoading;
     private boolean publicLoaded;
     private boolean returnToPublicOnLeave;
@@ -138,11 +154,13 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     private List<EdenPublicRoom> filteredPublicRooms = Collections.emptyList();
 
     // Unified Public room confirm modal (with inline Connect loading + error)
+    private AlertDialog publicSortDialog;
     private AlertDialog publicConfirmDialog;
     private EditText publicModalUserIn, publicModalPassIn;
-    private TextView publicModalErrorBox, publicModalLoadingText, publicModalPingText;
+    private TextView publicModalErrorBox, publicModalLoadingText;
     private View publicModalLoadingRow;
-    private Button publicModalConnectBtn, publicModalRePingBtn;
+    private Button publicModalConnectBtn, publicModalPingBtn;
+    private int publicModalPingDefaultColor;
     private boolean publicModalConnecting, publicModalPinging;
 
     // Connecting popup for Direct Connect and 1-tap Recent rooms (and backgrounded resume fallback)
@@ -175,6 +193,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         getWindow().setDecorFitsSystemWindows(false);
 
         savedUsername = EdenRoom.read(this).username;
+        loadPublicFilterPrefs();
 
         frame = new FrameLayout(this);
         frame.setBackgroundColor(PUi.col(this, R.color.pn_bg));
@@ -231,6 +250,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         }
         dismissUsernameDialog();
         dismissHostDialog();
+        dismissPublicSortDialog();
         dismissPublicConfirmDialog();
         browsingPublic = false;
         applyDisconnectedModeUi(EdenRoomService.current());
@@ -240,9 +260,14 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
     @Override protected void onStart() {
         super.onStart();
         savedUsername = EdenRoom.read(this).username;
+        loadPublicFilterPrefs();
+        styleFilterChips();
         refreshHeaderUser();
         refreshDirectTileSubtitle();
         refreshRecents();
+        refreshPersistedTitleIds();
+        EdenRoom.addScanListener(scanListener);
+        if (browsingPublic && publicLoaded && !publicLoading) renderPublicRooms();
         EdenRoomService.addListener(this);
     }
 
@@ -257,9 +282,11 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         dismissHostDialog();
         dismissModDialog();
         dismissShareDialog();
+        dismissPublicSortDialog();
         dismissPublicConfirmDialog();
         dismissConnectingDialog();
         if (playersList != null) playersList.removeCallbacks(refreshBannedTask);
+        EdenRoom.removeScanListener(scanListener);
         EdenRoomService.removeListener(this);
         super.onStop();
     }
@@ -270,6 +297,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         dismissHostDialog();
         dismissModDialog();
         dismissShareDialog();
+        dismissPublicSortDialog();
         dismissPublicConfirmDialog();
         dismissConnectingDialog();
         if (playersList != null) playersList.removeCallbacks(refreshBannedTask);
@@ -369,8 +397,11 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         publicUrlBtn.setVisibility(View.GONE);
         trailing.addView(publicUrlBtn);
 
-        publicRefreshBtn = PUi.button(this, "Refresh", PUi.Kind.TONAL, v -> fetchPublicRooms());
-        LinearLayout.LayoutParams rlp = PUi.wrap();
+        Drawable refreshDrawable = Icons.get(this, "sync", Icons.Ink.NORMAL);
+        if (refreshDrawable == null) refreshDrawable = PUi.icon(this, android.R.drawable.ic_popup_sync, R.color.pn_text);
+        publicRefreshBtn = PUi.iconButton(this, android.R.drawable.ic_popup_sync, "Refresh", PUi.Kind.TONAL, v -> fetchPublicRooms());
+        publicRefreshBtn.setImageDrawable(refreshDrawable);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(PUi.dp(this, 44), PUi.dp(this, 44));
         rlp.leftMargin = PUi.dp(this, 8);
         publicRefreshBtn.setVisibility(View.GONE);
         trailing.addView(publicRefreshBtn, rlp);
@@ -632,6 +663,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         celp.topMargin = PUi.dp(this, 8);
         publicRoot.addView(publicConnectErrorBox, celp);
 
+        LinearLayout searchRow = PUi.row(this);
         LinearLayout searchBox = PUi.row(this);
         searchBox.setBackground(PUi.round(PUi.col(this, R.color.pn_tint), PUi.dp(this, 12), PUi.col(this, R.color.pn_card_stroke), PUi.dp(this, 1)));
         publicSearchIn = new EditText(this);
@@ -658,24 +690,43 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
                 renderPublicRooms();
             }
         });
+        searchRow.addView(searchBox, PUi.weight());
+
+        publicCountText = PUi.text(this, "—", 13, R.color.pn_text_2, 600);
+        publicCountText.setBackground(PUi.round(PUi.col(this, R.color.pn_tint), PUi.dp(this, 12), PUi.col(this, R.color.pn_card_stroke), PUi.dp(this, 1)));
+        publicCountText.setPadding(PUi.dp(this, 8), 0, PUi.dp(this, 8), 0);
+        publicCountText.setSingleLine(true);
+        publicCountText.setMinWidth(PUi.dp(this, 72));
+        publicCountText.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams cntLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        cntLp.leftMargin = PUi.dp(this, 8);
+        searchRow.addView(publicCountText, cntLp);
+
         LinearLayout.LayoutParams slp = PUi.fill();
         slp.topMargin = PUi.dp(this, 8);
-        publicRoot.addView(searchBox, slp);
+        publicRoot.addView(searchRow, slp);
 
         LinearLayout filters = PUi.row(this);
         LinearLayout.LayoutParams flp = PUi.fill();
         flp.topMargin = PUi.dp(this, 8);
         flp.bottomMargin = PUi.dp(this, 8);
 
+        HorizontalScrollView chipScroll = new HorizontalScrollView(this);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        chipScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout chipStrip = PUi.row(this);
+
         publicOpenChip = PUi.chip(this, "Open");
         publicOpenChip.setClickable(true);
         publicOpenChip.setFocusable(true);
         publicOpenChip.setOnClickListener(v -> {
             publicOpenOnly = !publicOpenOnly;
+            savePublicFilterPrefs();
             styleFilterChips();
             renderPublicRooms();
         });
-        filters.addView(publicOpenChip);
+        chipStrip.addView(publicOpenChip);
 
         publicNotFullChip = PUi.chip(this, "Not full");
         publicNotFullChip.setClickable(true);
@@ -684,16 +735,55 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         nflp.leftMargin = PUi.dp(this, 8);
         publicNotFullChip.setOnClickListener(v -> {
             publicNotFullOnly = !publicNotFullOnly;
+            savePublicFilterPrefs();
             styleFilterChips();
             renderPublicRooms();
         });
-        filters.addView(publicNotFullChip, nflp);
+        chipStrip.addView(publicNotFullChip, nflp);
 
-        publicCountText = PUi.small(this, "");
-        publicCountText.setGravity(Gravity.END);
-        filters.addView(publicCountText, PUi.weight());
+        publicMyGamesChip = PUi.chip(this, "My games");
+        publicMyGamesChip.setClickable(true);
+        publicMyGamesChip.setFocusable(true);
+        LinearLayout.LayoutParams mglp = PUi.wrap();
+        mglp.leftMargin = PUi.dp(this, 8);
+        publicMyGamesChip.setOnClickListener(v -> {
+            publicMyGamesOnly = !publicMyGamesOnly;
+            savePublicFilterPrefs();
+            styleFilterChips();
+            renderPublicRooms();
+        });
+        chipStrip.addView(publicMyGamesChip, mglp);
+        chipScroll.addView(chipStrip, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        scLp.rightMargin = PUi.dp(this, 8);
+        filters.addView(chipScroll, scLp);
+
+        publicSortChip = PUi.row(this);
+        publicSortChip.setBackground(PUi.round(PUi.col(this, R.color.pn_tint), PUi.dp(this, 999), 0, 0));
+        publicSortChip.setPadding(PUi.dp(this, 11), PUi.dp(this, 5), PUi.dp(this, 8), PUi.dp(this, 5));
+        publicSortChip.setClickable(true);
+        publicSortChip.setFocusable(true);
+        publicSortChip.setOnClickListener(v -> openPublicSortSheet());
+        publicSortText = PUi.text(this, publicSort.label, 12, R.color.pn_text_2, 600);
+        publicSortText.setSingleLine(true);
+        publicSortChip.addView(publicSortText, PUi.wrap());
+        ImageView sortChev = new ImageView(this);
+        sortChev.setImageDrawable(PUi.icon(this, R.drawable.ic_chevron, R.color.pn_text_2));
+        sortChev.setRotation(90f);
+        sortChev.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(PUi.dp(this, 14), PUi.dp(this, 14));
+        chLp.leftMargin = PUi.dp(this, 2);
+        publicSortChip.addView(sortChev, chLp);
+        filters.addView(publicSortChip, PUi.wrap());
+
         publicRoot.addView(filters, flp);
         styleFilterChips();
+
+        publicScanNote = PUi.small(this, "Open Home once to scan your game folder.");
+        publicScanNote.setPadding(PUi.dp(this, 2), 0, PUi.dp(this, 2), PUi.dp(this, 8));
+        publicScanNote.setVisibility(View.GONE);
+        publicRoot.addView(publicScanNote, PUi.fill());
 
         FrameLayout body = new FrameLayout(this);
         publicStatusBox = new LinearLayout(this);
@@ -1295,6 +1385,8 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         setPublicBrowse(true);
         if ((!publicLoaded || publicError != null) && !publicLoading) {
             fetchPublicRooms();
+        } else if (!publicLoading) {
+            renderPublicRooms();
         }
     }
 
@@ -1351,7 +1443,10 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         final String url = EdenRoom.readLobbyUrl(this);
         publicLoading = true;
         publicError = null;
-        if (publicRefreshBtn != null) publicRefreshBtn.setEnabled(false);
+        if (publicRefreshBtn != null) {
+            publicRefreshBtn.setEnabled(false);
+            publicRefreshBtn.setAlpha(0.42f);
+        }
         renderPublicRooms();
         httpExec.execute(() -> {
             List<EdenPublicRoom> loaded = null;
@@ -1366,7 +1461,10 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed() || gen != publicFetchGen) return;
                 publicLoading = false;
-                if (publicRefreshBtn != null) publicRefreshBtn.setEnabled(true);
+                if (publicRefreshBtn != null) {
+                    publicRefreshBtn.setEnabled(true);
+                    publicRefreshBtn.setAlpha(1f);
+                }
                 if (fErr != null) {
                     publicError = fErr;
                 } else {
@@ -1379,9 +1477,86 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         });
     }
 
+    private void loadPublicFilterPrefs() {
+        SharedPreferences p = getSharedPreferences("peanuts", MODE_PRIVATE);
+        publicOpenOnly = p.getBoolean(PREF_PUBLIC_OPEN, true);
+        publicNotFullOnly = p.getBoolean(PREF_PUBLIC_NOT_FULL, false);
+        publicMyGamesOnly = p.getBoolean(PREF_PUBLIC_MY_GAMES, false);
+        publicSort = EdenPublicRoom.Sort.fromKey(p.getString(PREF_PUBLIC_SORT, EdenPublicRoom.Sort.MOST_PLAYERS.key));
+    }
+
+    private void savePublicFilterPrefs() {
+        getSharedPreferences("peanuts", MODE_PRIVATE).edit()
+                .putBoolean(PREF_PUBLIC_OPEN, publicOpenOnly)
+                .putBoolean(PREF_PUBLIC_NOT_FULL, publicNotFullOnly)
+                .putBoolean(PREF_PUBLIC_MY_GAMES, publicMyGamesOnly)
+                .putString(PREF_PUBLIC_SORT, publicSort.key)
+                .apply();
+    }
+
+    private void refreshPersistedTitleIds() {
+        if (isFinishing() || isDestroyed() || httpExec.isShutdown()) return;
+        httpExec.execute(() -> {
+            Set<Long> loaded = EdenRoom.loadPersistedTitleIds(getApplicationContext());
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (!loaded.equals(persistedTitleIds)) {
+                    persistedTitleIds = loaded;
+                    if (browsingPublic) renderPublicRooms();
+                }
+            });
+        });
+    }
+
+    private Set<Long> ownedTitleIds() {
+        Set<Long> scanned = EdenRoom.scannedTitleIds();
+        Set<Long> persisted = persistedTitleIds;
+        if (scanned.isEmpty()) return persisted;
+        if (persisted.isEmpty()) return scanned;
+        Set<Long> merged = new HashSet<>(scanned.size() + persisted.size());
+        merged.addAll(scanned);
+        merged.addAll(persisted);
+        return merged;
+    }
+
+    private void openPublicSortSheet() {
+        if (isFinishing() || isDestroyed()) return;
+        dismissPublicSortDialog();
+        EdenPublicRoom.Sort[] modes = EdenPublicRoom.Sort.values();
+        String[] labels = new String[modes.length];
+        int checked = 0;
+        for (int i = 0; i < modes.length; i++) {
+            labels[i] = modes[i].label;
+            if (modes[i] == publicSort) checked = i;
+        }
+        AlertDialog dialog = new Sheet(this)
+                .setTitle("Sort rooms")
+                .setSingleChoiceItems(labels, checked, (d, which) -> {
+                    publicSort = modes[which];
+                    savePublicFilterPrefs();
+                    styleFilterChips();
+                    renderPublicRooms();
+                    d.dismiss();
+                })
+                .setNegativeButton("Cancel", null)
+                .create();
+        dialog.setOnDismissListener(x -> { if (publicSortDialog == dialog) publicSortDialog = null; });
+        publicSortDialog = dialog;
+        dialog.show();
+    }
+
+    private void dismissPublicSortDialog() {
+        if (publicSortDialog != null) {
+            if (publicSortDialog.isShowing()) publicSortDialog.dismiss();
+            publicSortDialog = null;
+        }
+    }
+
     private void styleFilterChips() {
         styleFilterChip(publicOpenChip, publicOpenOnly);
         styleFilterChip(publicNotFullChip, publicNotFullOnly);
+        styleFilterChip(publicMyGamesChip, publicMyGamesOnly);
+        if (publicSortText != null) publicSortText.setText(publicSort.label);
     }
 
     private void styleFilterChip(TextView chip, boolean active) {
@@ -1393,8 +1568,12 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
 
     private void renderPublicRooms() {
         publicStatusBox.removeAllViews();
+        if (publicScanNote != null) {
+            publicScanNote.setVisibility(!publicLoading && publicError == null && publicMyGamesOnly && !EdenRoom.hasScanned()
+                    ? View.VISIBLE : View.GONE);
+        }
         if (publicLoading) {
-            publicCountText.setText("");
+            publicCountText.setText("—");
             filteredPublicRooms = Collections.emptyList();
             publicAdapter.notifyDataSetChanged();
             publicListView.setVisibility(View.GONE);
@@ -1411,7 +1590,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
             return;
         }
         if (publicError != null) {
-            publicCountText.setText("");
+            publicCountText.setText("—");
             filteredPublicRooms = Collections.emptyList();
             publicAdapter.notifyDataSetChanged();
             publicListView.setVisibility(View.GONE);
@@ -1430,8 +1609,10 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         }
 
         filteredPublicRooms = EdenPublicRoom.filter(
-                publicRooms, publicSearchIn.getText().toString(), publicOpenOnly, publicNotFullOnly);
-        publicCountText.setText(filteredPublicRooms.size() + " / " + publicRooms.size());
+                publicRooms, publicSearchIn.getText().toString(),
+                publicOpenOnly, publicNotFullOnly,
+                publicMyGamesOnly, ownedTitleIds(), publicSort);
+        publicCountText.setText(filteredPublicRooms.size() + "/" + publicRooms.size());
         if (filteredPublicRooms.isEmpty()) {
             publicAdapter.notifyDataSetChanged();
             publicListView.setVisibility(View.GONE);
@@ -1520,10 +1701,40 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         Sheet.Body body = new Sheet.Body(this);
         body.text(PUi.joined(r.subtitleDisplay(), r.countLabel(), r.address + ":" + r.port));
 
-        publicModalPingText = PUi.small(this, "Ping: checking…");
-        publicModalRePingBtn = PUi.button(this, "Re-ping", PUi.Kind.TONAL, v -> startPublicModalPing(r));
-        publicModalRePingBtn.setEnabled(false);
-        body.add(makePingRow(publicModalPingText, publicModalRePingBtn), Sheet.LABEL);
+        String activeGames = r.activeGamesDisplay();
+        if (!activeGames.isEmpty()) {
+            body.add(Sheet.heading(this, "Playing now"), Sheet.GROUP);
+            TextView gamesText = PUi.small(this, activeGames);
+            gamesText.setMaxLines(2);
+            gamesText.setEllipsize(TextUtils.TruncateAt.END);
+            body.under(gamesText);
+
+            TextView moreBtn = PUi.text(this, "Show more", 13, R.color.pn_accent, 600);
+            moreBtn.setPadding(0, PUi.dp(this, 6), PUi.dp(this, 12), PUi.dp(this, 4));
+            moreBtn.setClickable(true);
+            moreBtn.setFocusable(true);
+            moreBtn.setVisibility(View.GONE);
+            final boolean[] expanded = {false};
+            gamesText.addOnLayoutChangeListener((v, l, t, ri, b, ol, ot, or, ob) -> {
+                if (expanded[0]) return;
+                Layout layout = gamesText.getLayout();
+                boolean overflow = layout != null && layout.getLineCount() > 0
+                        && layout.getEllipsisCount(layout.getLineCount() - 1) > 0;
+                int want = overflow ? View.VISIBLE : View.GONE;
+                if (moreBtn.getVisibility() != want) {
+                    gamesText.post(() -> {
+                        if (!expanded[0]) moreBtn.setVisibility(want);
+                    });
+                }
+            });
+            moreBtn.setOnClickListener(v -> {
+                expanded[0] = !expanded[0];
+                gamesText.setMaxLines(expanded[0] ? Integer.MAX_VALUE : 2);
+                gamesText.setEllipsize(expanded[0] ? null : TextUtils.TruncateAt.END);
+                moreBtn.setText(expanded[0] ? "Show less" : "Show more");
+            });
+            body.add(moreBtn, 0);
+        }
 
         publicModalErrorBox = makeErrorBanner();
         body.add(publicModalErrorBox, Sheet.LABEL);
@@ -1553,9 +1764,16 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
                 .setView(body)
                 .setPositiveButton("Connect", null)
                 .setNegativeButton("Cancel", null)
+                .setNeutralButton("Ping…", null)
                 .setCancelable(true)
                 .create();
         d.setCanceledOnTouchOutside(true);
+        publicModalPingBtn = d.getButton(AlertDialog.BUTTON_NEUTRAL);
+        if (publicModalPingBtn != null) {
+            publicModalPingDefaultColor = publicModalPingBtn.getCurrentTextColor();
+            publicModalPingBtn.setOnClickListener(v -> startPublicModalPing(r));
+            setPublicModalPingEnabled(false);
+        }
 
         Runnable cancelAction = () -> cancelConnectModal(publicModalConnecting, this::dismissPublicConfirmDialog);
         d.setOnCancelListener(x -> cancelAction.run());
@@ -1695,32 +1913,49 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         }
     }
 
+    private void setPublicModalPingEnabled(boolean enabled) {
+        if (publicModalPingBtn == null) return;
+        publicModalPingBtn.setEnabled(enabled);
+        publicModalPingBtn.setAlpha(enabled ? 1f : 0.42f);
+    }
+
+    private void applyPingButtonText(Button btn, int rttMs) {
+        if (rttMs < 0) {
+            btn.setText("Offline");
+            btn.setTextColor(PUi.col(this, R.color.pn_danger));
+            return;
+        }
+        btn.setText(rttMs + " ms");
+        int color = rttMs <= 50 ? R.color.pn_leaf : (rttMs <= 150 ? R.color.pn_accent : R.color.pn_danger);
+        btn.setTextColor(PUi.col(this, color));
+    }
+
     private void startPublicModalPing(EdenPublicRoom r) {
         if (publicConfirmDialog == null || !publicConfirmDialog.isShowing() || publicModalConnecting) return;
         publicModalPinging = true;
-        if (publicModalRePingBtn != null) publicModalRePingBtn.setEnabled(false);
-        if (publicModalPingText != null) {
-            publicModalPingText.setText("Ping: checking…");
-            publicModalPingText.setTextColor(PUi.col(this, R.color.pn_text_2));
+        if (publicModalPingBtn != null) {
+            publicModalPingBtn.setText("Ping…");
+            publicModalPingBtn.setTextColor(publicModalPingDefaultColor);
+            setPublicModalPingEnabled(false);
         }
         launchPing(r.address, r.port, rtt -> {
             if (publicConfirmDialog == null || !publicConfirmDialog.isShowing()) return;
             publicModalPinging = false;
-            if (publicModalRePingBtn != null) publicModalRePingBtn.setEnabled(!publicModalConnecting);
-            if (publicModalPingText != null) applyPingText(publicModalPingText, rtt);
+            setPublicModalPingEnabled(!publicModalConnecting);
+            if (publicModalPingBtn != null) applyPingButtonText(publicModalPingBtn, rtt);
         });
     }
 
-    private void cancelPublicPing(boolean clearChecking) {
+    private void cancelPublicPing(boolean resetLabel) {
         boolean was = publicModalPinging;
         if (was) {
             EdenLobbyNative.setPingGen(PING_GEN.incrementAndGet());
             publicModalPinging = false;
         }
-        if (publicModalRePingBtn != null) publicModalRePingBtn.setEnabled(!publicModalConnecting);
-        if (clearChecking && was && publicModalPingText != null) {
-            publicModalPingText.setText("Ping: —");
-            publicModalPingText.setTextColor(PUi.col(this, R.color.pn_text_2));
+        setPublicModalPingEnabled(!publicModalConnecting);
+        if (resetLabel && was && publicModalPingBtn != null) {
+            publicModalPingBtn.setText("Ping");
+            publicModalPingBtn.setTextColor(publicModalPingDefaultColor);
         }
     }
 
@@ -1729,7 +1964,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         if (publicConfirmDialog != null) publicConfirmDialog.setCanceledOnTouchOutside(!busy);
         if (publicModalUserIn != null) publicModalUserIn.setEnabled(!busy);
         if (publicModalPassIn != null) publicModalPassIn.setEnabled(!busy);
-        if (publicModalRePingBtn != null) publicModalRePingBtn.setEnabled(!busy && !publicModalPinging);
+        setPublicModalPingEnabled(!busy && !publicModalPinging);
         if (publicModalConnectBtn != null) {
             publicModalConnectBtn.setEnabled(!busy);
             publicModalConnectBtn.setText(busy ? "Connecting…" : "Connect");
@@ -1757,8 +1992,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         publicModalErrorBox = null;
         publicModalLoadingText = null;
         publicModalLoadingRow = null;
-        publicModalPingText = null;
-        publicModalRePingBtn = null;
+        publicModalPingBtn = null;
         publicModalConnectBtn = null;
         publicModalConnecting = false;
     }
@@ -1978,6 +2212,7 @@ public final class EdenLobbyActivity extends Activity implements EdenRoomService
         dismissUsernameDialog();
         dismissDirectConnectDialog();
         dismissHostDialog();
+        dismissPublicSortDialog();
         dismissPublicConfirmDialog();
         dismissConnectingDialog();
         connectingLabel = "";

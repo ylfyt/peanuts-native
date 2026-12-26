@@ -3,9 +3,15 @@ package dev.peanuts.eden;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * Public Eden lobby room model, lobby API URL normalization/validation, and in-memory search/filter helpers
@@ -15,6 +21,30 @@ public final class EdenPublicRoom {
     public static final String DEFAULT_API_URL = "https://api.ynet-fun.xyz/lobby";
     public static final int MAX_BODY_BYTES = 1024 * 1024;
     public static final int COMPAT_NET_VERSION = 1;
+
+    public enum Sort {
+        MOST_PLAYERS("most_players", "Most players"),
+        LEAST_PLAYERS("least_players", "Least players"),
+        NAME_ASC("name_asc", "A-Z"),
+        NAME_DESC("name_desc", "Z-A");
+
+        public final String key;
+        public final String label;
+
+        Sort(String key, String label) {
+            this.key = key;
+            this.label = label;
+        }
+
+        public static Sort fromKey(String key) {
+            if (key != null) {
+                for (Sort s : values()) {
+                    if (s.key.equals(key)) return s;
+                }
+            }
+            return MOST_PLAYERS;
+        }
+    }
 
     public static final class Player {
         public final String nickname;
@@ -87,6 +117,55 @@ public final class EdenPublicRoom {
         return players.size() >= maxPlayers;
     }
 
+    /** Deduplicates players' current game names (case-insensitive), sorted by count desc then A-Z. */
+    public String activeGamesDisplay() {
+        if (players.isEmpty()) return "";
+        Map<String, String> labels = new LinkedHashMap<>();
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        for (Player p : players) {
+            String g = cleanText(p.gameName);
+            if (g.isEmpty()) continue;
+            String k = g.toLowerCase(Locale.ROOT);
+            if (!labels.containsKey(k)) {
+                labels.put(k, g);
+                counts.put(k, 1);
+            } else {
+                counts.put(k, counts.get(k) + 1);
+            }
+        }
+        if (labels.isEmpty()) return "";
+        List<String> keys = new ArrayList<>(labels.keySet());
+        keys.sort((a, b) -> {
+            int cmp = Integer.compare(counts.get(b), counts.get(a));
+            return cmp != 0 ? cmp : a.compareTo(b);
+        });
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < keys.size(); i++) {
+            if (i > 0) sb.append(", ");
+            String k = keys.get(i);
+            int c = counts.get(k);
+            sb.append(labels.get(k));
+            if (c > 1) sb.append(" (").append(c).append(')');
+        }
+        return sb.toString();
+    }
+
+    /** Parses hex Switch title IDs into unsigned 64-bit longs, ignoring null, blank, invalid, and {@code 0}. */
+    public static Set<Long> parseTitleIds(Collection<String> hexIds) {
+        if (hexIds == null || hexIds.isEmpty()) return Collections.emptySet();
+        Set<Long> out = new HashSet<>();
+        for (String raw : hexIds) {
+            if (raw == null) continue;
+            String s = raw.trim();
+            if (s.isEmpty()) continue;
+            try {
+                long id = Long.parseUnsignedLong(s, 16);
+                if (id != 0L) out.add(id);
+            } catch (NumberFormatException ignored) {}
+        }
+        return out.isEmpty() ? Collections.emptySet() : Collections.unmodifiableSet(out);
+    }
+
     /** Collapses newlines, tabs, and repeated whitespace from untrusted third-party room strings into single spaces. */
     public static String cleanText(String raw) {
         if (raw == null || raw.isEmpty()) return "";
@@ -153,18 +232,52 @@ public final class EdenPublicRoom {
         }
     }
 
-    /** Client-side in-memory filtering of public rooms. */
-    public static List<EdenPublicRoom> filter(List<EdenPublicRoom> rooms, String query, boolean openOnly, boolean notFullOnly) {
+    /** Client-side in-memory filtering and sorting of public rooms. */
+    public static List<EdenPublicRoom> filter(
+            List<EdenPublicRoom> rooms, String query,
+            boolean openOnly, boolean notFullOnly,
+            boolean myGamesOnly, Set<Long> installedTitleIds, Sort sort) {
         if (rooms == null || rooms.isEmpty()) return Collections.emptyList();
         String q = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        Set<Long> owned = installedTitleIds == null ? Collections.emptySet() : installedTitleIds;
         List<EdenPublicRoom> out = new ArrayList<>();
         for (EdenPublicRoom r : rooms) {
             if (openOnly && r.hasPassword) continue;
             if (notFullOnly && r.isFull()) continue;
+            if (myGamesOnly && r.preferredGameId != 0L && !owned.contains(r.preferredGameId)) continue;
             if (!q.isEmpty() && !matches(r, q)) continue;
             out.add(r);
         }
+        if (out.size() > 1) {
+            out.sort(comparatorFor(sort != null ? sort : Sort.MOST_PLAYERS));
+        }
         return out;
+    }
+
+    private static Comparator<EdenPublicRoom> comparatorFor(Sort sort) {
+        return (a, b) -> {
+            int cmp = 0;
+            switch (sort) {
+                case MOST_PLAYERS:
+                    cmp = Integer.compare(b.players.size(), a.players.size());
+                    break;
+                case LEAST_PLAYERS:
+                    cmp = Integer.compare(a.players.size(), b.players.size());
+                    break;
+                case NAME_ASC:
+                    cmp = a.name.compareToIgnoreCase(b.name);
+                    break;
+                case NAME_DESC:
+                    cmp = b.name.compareToIgnoreCase(a.name);
+                    break;
+            }
+            if (cmp != 0) return cmp;
+            cmp = a.name.compareToIgnoreCase(b.name);
+            if (cmp != 0) return cmp;
+            cmp = a.address.compareToIgnoreCase(b.address);
+            if (cmp != 0) return cmp;
+            return Integer.compare(a.port, b.port);
+        };
     }
 
     private static boolean matches(EdenPublicRoom r, String q) {
